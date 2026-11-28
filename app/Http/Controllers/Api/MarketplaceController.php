@@ -46,6 +46,7 @@ class MarketplaceController extends Controller
             'redirect_url' => config('services.shopee.redirect'),
             'push_url' => config('services.shopee.push_url'),
             'can_demo' => app()->isLocal(),
+            'tiktok' => TikTokShopController::settings(),
         ];
     }
 
@@ -431,6 +432,9 @@ class MarketplaceController extends Controller
         $force = $request->boolean('force');
         if ($shop->is_demo) {
             return ['message' => 'Toko contoh tidak perlu disinkronkan.', 'result' => []];
+        }
+        if ($shop->platform !== 'shopee') {
+            return ['message' => 'Toko TikTok Shop sudah terhubung. Sinkron produk dan pesanan TikTok menyusul di tahap berikutnya.', 'result' => []];
         }
         // A full pull can take minutes on a busy shop; keep going even if the browser or proxy gives up waiting.
         ignore_user_abort(true);

@@ -25,7 +25,7 @@ Artisan::command('billing:renew', function () {
 // Shopee: pull new orders often (push covers real-time when configured), listings and ad spend daily.
 Artisan::command('marketplace:sync {--what=orders}', function () {
     $sync = new \App\Support\Shopee\ShopeeSync;
-    $shops = \App\Models\MarketplaceShop::where('status', 'active')->where('is_demo', false)->get();
+    $shops = \App\Models\MarketplaceShop::where('platform', 'shopee')->where('status', 'active')->where('is_demo', false)->get();
     foreach ($shops as $shop) {
         try {
             match ($this->option('what')) {
@@ -217,7 +217,7 @@ Artisan::command('pesanin:reviewer {email=shopee.review@pesaninn.my.id} {--reset
 // First full sync of a newly connected Shopee shop, started in the background by the OAuth callback.
 Artisan::command('marketplace:initial-sync {shop}', function (int $shop) {
     $s = \App\Models\MarketplaceShop::find($shop);
-    if (! $s || $s->is_demo) {
+    if (! $s || $s->is_demo || $s->platform !== 'shopee') {
         return;
     }
     $this->info(now()->toDateTimeString()." sinkron awal toko {$s->id} ({$s->shop_name}) dimulai");
@@ -515,3 +515,34 @@ Artisan::command('awb:print-jobs-prune', function () {
     $this->info('Print job lama dihapus: '.\App\Support\AwbPrintJobs::prune());
 })->purpose('Delete background print files older than 3 days');
 \Illuminate\Support\Facades\Schedule::command('awb:print-jobs-prune')->dailyAt('04:10')->timezone('Asia/Jakarta')->withoutOverlapping();
+
+// TikTok Shop: read-only smoke test of the official API for one connected shop (token, shop list, orders, products, warehouses).
+Artisan::command('tiktok:check {shop? : marketplace_shops.id (default: latest TikTok shop)}', function (?int $shop = null) {
+    $s = $shop ? \App\Models\MarketplaceShop::find($shop) : \App\Models\MarketplaceShop::where('platform', 'tiktok')->where('status', 'active')->latest('id')->first();
+    if (! $s || $s->platform !== 'tiktok') {
+        $this->error('Belum ada toko TikTok aktif. Hubungkan dulu dari Daftar Toko.');
+
+        return 1;
+    }
+    $api = new \App\Support\TikTok\TikTokShopClient;
+    $this->info("Toko {$s->id}: {$s->shop_name} (shop_id {$s->shop_id}, cipher ".($s->shop_cipher ? 'ada' : 'KOSONG').')');
+    $checks = [
+        'token' => fn () => 'berlaku s/d '.\Illuminate\Support\Carbon::parse($s->refresh()->access_expires_at)->toDateTimeString().' ('.strlen($api->freshToken($s)).' char)',
+        'authorization/shops' => fn () => count($api->authorizedShops($api->freshToken($s))).' toko',
+        'order/search (7 hari)' => fn () => ($r = $api->searchOrders($s, ['create_time_ge' => now()->subDays(7)->timestamp, 'create_time_lt' => now()->timestamp], '', 10))
+            ? ($r['total_count'] ?? count($r['orders'] ?? [])).' pesanan' : '0 pesanan',
+        'product/search' => fn () => ($r = $api->searchProducts($s, [], '', 10)) ? ($r['total_count'] ?? count($r['products'] ?? [])).' produk' : '0 produk',
+        'logistics/warehouses' => fn () => count($api->shopCall($s, 'GET', '/logistics/202309/warehouses')['warehouses'] ?? []).' gudang',
+    ];
+    $fail = 0;
+    foreach ($checks as $name => $run) {
+        try {
+            $this->line("  OK   {$name}: ".$run());
+        } catch (\Throwable $e) {
+            $fail++;
+            $this->line("  GAGAL {$name}: {$e->getMessage()}");
+        }
+    }
+
+    return $fail ? 1 : 0;
+})->purpose('Smoke-test the TikTok Shop Open API for a connected shop (read-only)');

@@ -32,7 +32,7 @@ class OrderAutomation
             'auto_ship_shopee' => false, 'auto_ship_shopee_method' => 'auto',
             'awb_schedule' => false, 'awb_times' => ['08:00'], 'awb_slots' => null,
             'digital_email' => true, 'digital_wa_template' => null,
-            'cod_confirm' => false, 'cod_confirm_template' => null, 'cod_confirm_level' => 'all', 'cod_confirm_hours' => 12,
+            'cod_confirm' => false, 'cod_confirm_template' => null, 'cod_confirm_level' => 'all', 'cod_confirm_hours' => 12, 'cod_confirm_chat' => true, 'cod_confirm_wait' => 15,
         ];
     }
 

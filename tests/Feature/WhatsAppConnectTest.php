@@ -92,6 +92,16 @@ class WhatsAppConnectTest extends TestCase
         $this->loginCallback()->assertRedirectContains('wa_error='.urlencode('Izin WhatsApp belum diberikan'));
     }
 
+    public function test_permission_listed_only_in_scopes_is_explained_as_missing_account(): void
+    {
+        Http::fake([
+            '*/oauth/access_token*' => Http::sequence()->push(['access_token' => 'SHORT'])->push(['access_token' => 'LONG']),
+            '*/debug_token*' => Http::response(['data' => ['scopes' => ['business_management', 'whatsapp_business_management'], 'granular_scopes' => [['scope' => 'business_management', 'target_ids' => ['b1']]]]]),
+            '*/me/businesses*' => Http::response(['data' => [['id' => 'b1']]]),
+        ]);
+        $this->loginCallback()->assertRedirectContains('wa_error='.urlencode('Belum ada akun WhatsApp Business yang dipilih'));
+    }
+
     public function test_permission_without_account_is_explained(): void
     {
         $this->fakeScopes([['scope' => 'whatsapp_business_management']]);

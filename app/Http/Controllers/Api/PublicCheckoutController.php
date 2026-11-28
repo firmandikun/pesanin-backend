@@ -210,16 +210,21 @@ class PublicCheckoutController extends Controller
             $waTarget = $order->csStaff?->phone ?: $seller->whatsapp;
         }
 
+        // Konfirmasi COD lewat chat: the buyer sends "konfirmasi pesanan … YA" to the store's WhatsApp Business number,
+        // which confirms the order for free (no paid template) and opens WhatsApp's 24-hour window.
+        $codChat = \App\Support\CodConfirm::chatLink($order);
+
         return [
+            'cod_confirm_chat' => (bool) $codChat,
             'order' => $order->only(['code', 'customer_name', 'variant', 'quantity', 'unit_price', 'bump_price', 'subtotal', 'discount', 'coupon_code',
                 'shipping_cost', 'cod_fee', 'total', 'payment_method', 'courier', 'courier_service', 'shipping_etd']),
             'bank_accounts' => $order->payment_method === 'bank_transfer'
                 ? array_values(array_filter($seller->bank_accounts ?? [], fn ($b) => ! in_array($b['number'], $product->form_settings['payment']['disabled_banks'] ?? [], true)))
                 : [],
             'message' => $settings['messages'][$order->payment_method] ?? null,
-            'action' => ($settings['action'] ?? 'page') === 'whatsapp_random' ? 'whatsapp' : ($settings['action'] ?? 'page'),
+            'action' => $codChat ? 'whatsapp' : (($settings['action'] ?? 'page') === 'whatsapp_random' ? 'whatsapp' : ($settings['action'] ?? 'page')),
             'redirect_url' => $settings['redirect_url'] ?? null,
-            'whatsapp_url' => $waTarget && $redirectTpl ? WhatsApp::link($waTarget, WhatsApp::fill($redirectTpl, $order)) : null,
+            'whatsapp_url' => $codChat ?? ($waTarget && $redirectTpl ? WhatsApp::link($waTarget, WhatsApp::fill($redirectTpl, $order)) : null),
             'payment_url' => $order->payment_status === 'paid' ? null : $order->payment_url,
         ];
     }

@@ -128,6 +128,20 @@ return [
         'chat_worker' => env('SHOPEE_CHAT_WORKER', 'laravel'),
     ],
 
+    // TikTok Shop Open API (also serves Tokopedia shops). App from partner.tiktokshop.com → App & Service.
+    // Empty app_key/app_secret/service_id = "belum dikonfigurasi" in Daftar Toko.
+    'tiktok' => [
+        // Feature flag: hidden from sellers while the integration is in development (TIKTOK_ENABLED=true to show).
+        'enabled' => (bool) env('TIKTOK_ENABLED', false),
+        'app_key' => env('TIKTOK_APP_KEY') ?: null,
+        'app_secret' => env('TIKTOK_APP_SECRET') ?: null,
+        'service_id' => env('TIKTOK_SERVICE_ID') ?: null,
+        'api_host' => env('TIKTOK_API_HOST') ?: 'https://open-api.tiktokglobalshop.com',
+        'auth_host' => env('TIKTOK_AUTH_HOST') ?: 'https://auth.tiktok-shops.com',
+        'authorize_url' => env('TIKTOK_AUTHORIZE_URL') ?: 'https://services.tiktokshop.com/open/authorize',
+        'redirect' => env('TIKTOK_REDIRECT_URL') ?: rtrim(env('APP_URL', 'http://localhost:8000'), '/').'/api/tiktok/callback',
+    ],
+
     'frontend_url' => env('FRONTEND_URL', 'http://localhost:3000'),
 
 ];

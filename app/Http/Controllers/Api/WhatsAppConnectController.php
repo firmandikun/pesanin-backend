@@ -153,9 +153,12 @@ class WhatsAppConnectController extends Controller
     public static function numbers(string $token): array
     {
         $app = config('services.meta.app_id').'|'.config('services.meta.app_secret');
-        $scopes = collect(Http::timeout(20)->get(MetaAds::graph('debug_token'), ['input_token' => $token, 'access_token' => $app])->json('data.granular_scopes') ?? []);
-        $waScopes = $scopes->whereIn('scope', ['whatsapp_business_management', 'whatsapp_business_messaging']);
-        if ($waScopes->isEmpty()) {
+        $debug = Http::timeout(20)->get(MetaAds::graph('debug_token'), ['input_token' => $token, 'access_token' => $app])->json('data') ?? [];
+        $wa = ['whatsapp_business_management', 'whatsapp_business_messaging'];
+        $waScopes = collect($debug['granular_scopes'] ?? [])->whereIn('scope', $wa);
+        // Granted without picking a WhatsApp account, Meta may list the permission only under `scopes`.
+        $granted = $waScopes->isNotEmpty() || array_intersect($wa, (array) ($debug['scopes'] ?? [])) !== [];
+        if (! $granted) {
             throw new RuntimeException('Izin WhatsApp belum diberikan. Klik "Masuk dengan Facebook" lagi dan di langkah izin centang semua izin WhatsApp (kelola & kirim pesan).');
         }
         $wabas = $waScopes->pluck('target_ids')->flatten()->filter()->map(fn ($id) => (string) $id)->unique()->values();

@@ -23,6 +23,7 @@ Route::post('/auth/google', [AuthController::class, 'google'])->middleware('thro
 // Shopee: OAuth return and Live Push (called by Shopee, not by the app).
 Route::get('/shopee/callback', [MarketplaceController::class, 'callback']);
 Route::get('/shopee/authorize', [MarketplaceController::class, 'authorizeShared'])->middleware('throttle:30,1');
+Route::get('/tiktok/callback', [\App\Http\Controllers\Api\TikTokShopController::class, 'callback'])->middleware('throttle:30,1');
 Route::get('/whatsapp/webhook', [\App\Http\Controllers\Api\WhatsAppChatController::class, 'verifyApp']);
 Route::post('/whatsapp/webhook', [\App\Http\Controllers\Api\WhatsAppChatController::class, 'receiveApp'])->middleware('throttle:1200,1');
 Route::get('/whatsapp/webhook/{token}', [\App\Http\Controllers\Api\WhatsAppChatController::class, 'verify']);
@@ -133,6 +134,8 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
     Route::post('/marketplace/shopee/share-link', [MarketplaceController::class, 'shareLink']);
     Route::post('/marketplace/shopee/complete', [MarketplaceController::class, 'completeFromUrl']);
     Route::post('/marketplace/shopee/demo', [MarketplaceController::class, 'demo']);
+    Route::post('/marketplace/tiktok/connect', [\App\Http\Controllers\Api\TikTokShopController::class, 'connect']);
+    Route::post('/marketplace/tiktok/complete', [\App\Http\Controllers\Api\TikTokShopController::class, 'completeFromUrl'])->middleware('throttle:20,1');
     Route::post('/marketplace/shops/{shop}/sync', [MarketplaceController::class, 'sync'])->middleware('throttle:60,1');
     Route::get('/marketplace/returns', [MarketplaceController::class, 'returns']);
     Route::get('/marketplace/returns/{id}', [\App\Http\Controllers\Api\ShopeeAfterSalesController::class, 'show'])->whereNumber('id')->middleware('throttle:60,1');

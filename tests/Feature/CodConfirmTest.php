@@ -28,7 +28,7 @@ class CodConfirmTest extends TestCase
         Http::fake(['graph.facebook.com/*/555/messages' => Http::response(['messages' => [['id' => 'wamid.C'.uniqid()]], 'contacts' => [['wa_id' => '6281234567890']]])]);
         $this->seller = User::factory()->create();
         UserIntegration::create(['user_id' => $this->seller->id, 'provider' => 'whatsapp_cloud', 'webhook_token' => 'tok', 'status' => 'active',
-            'credentials' => ['access_token' => 'EAAT'], 'settings' => ['phone_number_id' => '555']]);
+            'credentials' => ['access_token' => 'EAAT'], 'settings' => ['phone_number_id' => '555', 'display_phone' => '+62 811-0000-555']]);
         $this->settings();
     }
 
@@ -36,6 +36,7 @@ class CodConfirmTest extends TestCase
     {
         $this->seller->forceFill(['settings' => ['automation' => $extra + [
             'cod_confirm' => true, 'cod_confirm_template' => ['name' => 'konfirmasi_cod', 'language' => 'id', 'variables' => 4], 'cod_confirm_level' => 'all', 'cod_confirm_hours' => 12,
+            'cod_confirm_chat' => false,
         ]]])->save();
     }
 
@@ -132,5 +133,70 @@ class CodConfirmTest extends TestCase
         $o->forceFill(['created_at' => now()->subDays(5)])->save();
         $this->assertFalse(CodConfirm::holds($o->fresh(), true));
         $this->assertTrue(CodConfirm::holds($this->order('081211111111'), true), 'new and not asked yet: held');
+    }
+
+    /* ── Hemat biaya: WhatsApp's free 24-hour window ───────────────────────────── */
+
+    public function test_buyer_confirms_by_chat_from_checkout_without_paid_template(): void
+    {
+        $this->settings(['cod_confirm_chat' => true, 'cod_confirm_wait' => 15]);
+        $o = $this->order();
+        $this->assertStringContainsString('wa.me/628110000555', CodConfirm::chatLink($o->fresh()));
+        $this->assertStringContainsString(rawurlencode("konfirmasi pesanan {$o->code}"), CodConfirm::chatLink($o->fresh()));
+
+        OrderAutomation::run();
+        $this->assertNull($o->fresh()->cod_confirm_status, 'waits for the buyer\'s chat first');
+        $this->assertTrue(CodConfirm::holds($o->fresh(), true));
+        Http::assertNothingSent();
+
+        $this->inbound("Halo, saya konfirmasi pesanan {$o->code} (COD). YA, kirim.");
+        $this->assertSame('confirmed', $o->fresh()->cod_confirm_status);
+        // Thank-you as a plain text (free inside the window), never a template.
+        Http::assertSent(fn ($r) => ($r['type'] ?? null) === 'text' && str_contains($r['text']['body'], $o->code));
+        Http::assertNotSent(fn ($r) => ($r['type'] ?? null) === 'template');
+    }
+
+    public function test_template_after_the_wait_when_the_buyer_did_not_chat(): void
+    {
+        $this->settings(['cod_confirm_chat' => true, 'cod_confirm_wait' => 15]);
+        $o = $this->order();
+        $this->travel(16)->minutes();
+        OrderAutomation::run();
+        $this->assertSame('waiting', $o->fresh()->cod_confirm_status);
+        Http::assertSent(fn ($r) => ($r['type'] ?? null) === 'template');
+    }
+
+    public function test_open_window_sends_free_text_instead_of_template(): void
+    {
+        \App\Models\WaMessage::create(['user_id' => $this->seller->id, 'phone_number_id' => '555', 'wa_id' => '6281234567890', 'direction' => 'in', 'type' => 'text', 'text' => 'ready kak?', 'sent_at' => now()->subHours(3)]);
+        $o = $this->order();
+        OrderAutomation::run();
+        $this->assertSame('waiting', $o->fresh()->cod_confirm_status);
+        Http::assertSent(fn ($r) => ($r['type'] ?? null) === 'text' && str_contains($r['text']['body'], 'Balas *YA*'));
+        Http::assertNotSent(fn ($r) => ($r['type'] ?? null) === 'template');
+    }
+
+    public function test_bare_yes_does_not_confirm_an_order_nobody_asked_about(): void
+    {
+        $this->settings(['cod_confirm_chat' => true, 'cod_confirm_wait' => 15]);
+        $o = $this->order();
+        $this->inbound('ya kak');
+        $this->assertNull($o->fresh()->cod_confirm_status);
+    }
+
+    public function test_checkout_success_redirects_cod_buyer_to_store_whatsapp(): void
+    {
+        $this->settings(['cod_confirm_chat' => true]);
+        $o = $this->order();
+        $p = new \App\Models\Product(['name' => 'Kaos', 'slug' => 'kaos', 'type' => 'physical', 'price' => 150000, 'status' => 'active', 'success_settings' => ['action' => 'page']]);
+        $p->user_id = $this->seller->id;
+        $p->save();
+        $r = \App\Http\Controllers\Api\PublicCheckoutController::successPayload($p, $o->fresh());
+        $this->assertSame('whatsapp', $r['action']);
+        $this->assertTrue($r['cod_confirm_chat']);
+        $this->assertStringContainsString('wa.me/628110000555', $r['whatsapp_url']);
+
+        $transfer = $this->order('081299999999', ['payment_method' => 'bank_transfer']);
+        $this->assertSame('page', \App\Http\Controllers\Api\PublicCheckoutController::successPayload($p, $transfer->fresh())['action']);
     }
 }
