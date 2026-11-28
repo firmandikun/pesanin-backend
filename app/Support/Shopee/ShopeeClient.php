@@ -58,6 +58,31 @@ class ShopeeClient
         return $this->publicPost('/api/v2/auth/access_token/get', ['refresh_token' => $refreshToken, 'shop_id' => $shopId, 'partner_id' => $this->partnerId]);
     }
 
+    /**
+     * Live Push messages Shopee could not deliver in the last 3 days and nobody confirmed yet (earliest 100 per call).
+     * @return array{messages: list<array{shop_id: ?int, code: int, timestamp: int, payload: array}>, has_next: bool, last_message_id: ?int}
+     */
+    public function lostPushMessages(): array
+    {
+        $r = $this->partnerGet('/api/v2/push/get_lost_push_message')['response'] ?? [];
+        $messages = [];
+        foreach ($r['push_message_list'] ?? [] as $m) {
+            $payload = is_string($m['data'] ?? null) ? json_decode($m['data'], true) : ($m['data'] ?? null);
+            $messages[] = [
+                'shop_id' => isset($m['shop_id']) ? (int) $m['shop_id'] : null, 'code' => (int) ($m['code'] ?? 0),
+                'timestamp' => (int) ($m['timestamp'] ?? 0), 'payload' => is_array($payload) ? $payload : [],
+            ];
+        }
+
+        return ['messages' => $messages, 'has_next' => (bool) ($r['has_next_page'] ?? false), 'last_message_id' => isset($r['last_message_id']) ? (int) $r['last_message_id'] : null];
+    }
+
+    /** Tell Shopee every lost message up to $lastMessageId has been stored, so it stops returning them. */
+    public function confirmLostPush(int $lastMessageId): void
+    {
+        $this->partnerPost('/api/v2/push/confirm_consumed_lost_push_message', ['last_message_id' => $lastMessageId]);
+    }
+
     /** Verify a Live Push call: Authorization = HMAC-SHA256(url|body, partner_key). */
     public function verifyPush(string $url, string $body, ?string $authorization): bool
     {
@@ -307,11 +332,11 @@ class ShopeeClient
     // Up to 50 packages per call, all on the same logistics_channel_id (and product_location_id).
 
     /** @param string[] $packageNumbers */
-    public function massShippingParameter(MarketplaceShop $shop, array $packageNumbers, ?int $channelId = null): array
+    public function massShippingParameter(MarketplaceShop $shop, array $packageNumbers, ?int $channelId = null, ?string $locationId = null): array
     {
         return $this->post($shop, '/api/v2/logistics/get_mass_shipping_parameter', array_filter([
             'package_list' => array_map(fn ($p) => ['package_number' => (string) $p], array_values($packageNumbers)),
-            'logistics_channel_id' => $channelId,
+            'logistics_channel_id' => $channelId, 'product_location_id' => $locationId ?: null,
         ], fn ($v) => $v !== null))['response'] ?? [];
     }
 
@@ -320,11 +345,11 @@ class ShopeeClient
      * @param array $method ['pickup' => [...]] | ['dropoff' => [...]] | ['non_integrated' => [...]]
      * @return array{success: string[], fail: array<string, string>} package_number => Shopee's reason
      */
-    public function massShipOrder(MarketplaceShop $shop, array $packageNumbers, array $method, ?int $channelId = null): array
+    public function massShipOrder(MarketplaceShop $shop, array $packageNumbers, array $method, ?int $channelId = null, ?string $locationId = null): array
     {
         $res = $this->post($shop, '/api/v2/logistics/mass_ship_order', array_filter([
             'package_list' => array_map(fn ($p) => ['package_number' => (string) $p], array_values($packageNumbers)),
-            'logistics_channel_id' => $channelId,
+            'logistics_channel_id' => $channelId, 'product_location_id' => $locationId ?: null,
         ], fn ($v) => $v !== null) + $method);
         $r = $res['response'] ?? $res; // the reference documents the lists both inside and outside "response"
 
@@ -332,6 +357,46 @@ class ShopeeClient
             'success' => array_map(fn ($s) => (string) $s['package_number'], $r['success_list'] ?? []),
             'fail' => collect($r['fail_list'] ?? [])->mapWithKeys(fn ($f) => [(string) $f['package_number'] => (string) ($f['fail_reason'] ?? 'ditolak Shopee')])->all(),
         ];
+    }
+
+    /**
+     * Packages Shopee says still need arranging (package_status 2 = ToProcess, fulfilled by the seller), earliest
+     * ship-by date first. Includes the product_location_id mass shipping needs, and split parcels as separate rows.
+     *
+     * @return array{packages: list<array{order_sn: string, package_number: string, channel: ?int, location: ?string}>, complete: bool}
+     */
+    public function packagesToProcess(MarketplaceShop $shop, int $maxPages = 20): array
+    {
+        $out = [];
+        $cursor = '';
+        for ($page = 0; $page < $maxPages; $page++) {
+            $r = $this->post($shop, '/api/v2/order/search_package_list', [
+                'filter' => ['package_status' => 2],
+                'pagination' => array_filter(['page_size' => 50, 'cursor' => $cursor], fn ($v) => $v !== ''),
+                'sort' => ['sort_type' => 1, 'ascending' => true],
+            ])['response'] ?? [];
+            foreach ($r['packages_list'] ?? [] as $p) {
+                if (! empty($p['package_number']) && ! empty($p['order_sn'])) {
+                    $out[] = [
+                        'order_sn' => (string) $p['order_sn'], 'package_number' => (string) $p['package_number'],
+                        'channel' => isset($p['logistics_channel_id']) ? (int) $p['logistics_channel_id'] : null,
+                        'location' => ($p['product_location_id'] ?? '') ?: null,
+                    ];
+                }
+            }
+            $cursor = (string) ($r['pagination']['next_cursor'] ?? '');
+            if (empty($r['pagination']['more']) || $cursor === '') {
+                return ['packages' => $out, 'complete' => true];
+            }
+        }
+
+        return ['packages' => $out, 'complete' => false];
+    }
+
+    /** @param string[] $packageNumbers up to 50 */
+    public function packageDetail(MarketplaceShop $shop, array $packageNumbers): array
+    {
+        return $this->get($shop, '/api/v2/order/get_package_detail', ['package_number_list' => implode(',', $packageNumbers)])['response']['package_list'] ?? [];
     }
 
     /** @param string[] $packageNumbers @return array<string, string> package_number => tracking_number (issued ones only) */
@@ -557,40 +622,6 @@ class ShopeeClient
     public function itemLimit(MarketplaceShop $shop, int $categoryId): array
     {
         return $this->get($shop, '/api/v2/product/get_item_limit', ['category_id' => $categoryId])['response'] ?? [];
-    }
-
-    // ── Affiliate (AMS) ─────────────────────────────────────────────
-    // Needs the "Affiliate Marketing Solution Management" permission on the Shopee app.
-    // (Shopee Video and Livestream are User-level APIs: they need a separate user authorisation, not the shop token.)
-
-    /** Latest date AMS metrics are computed up to (Y-m-d), from the AmsMarker. */
-    public function amsLatestDataDate(MarketplaceShop $shop): ?string
-    {
-        $d = $this->get($shop, '/api/v2/ams/get_performance_data_update_time', ['marker_type' => 'AmsMarker'])['response']['last_report_date'] ?? null;
-
-        return $d ? \Illuminate\Support\Carbon::parse((string) $d)->toDateString() : null;
-    }
-
-    /**
-     * Affiliate sales, orders, clicks and estimated commission over the last 30 days of available data.
-     * Shopee wants YYYYMMDD dates aligned with the latest data date.
-     */
-    public function amsShopPerformance(MarketplaceShop $shop, string $orderType = 'ConfirmedOrder', string $channel = 'AllChannel'): array
-    {
-        $end = \Illuminate\Support\Carbon::parse($this->amsLatestDataDate($shop) ?? now()->subDay()->toDateString());
-
-        return $this->get($shop, '/api/v2/ams/get_shop_performance', [
-            'period_type' => 'Last30d', 'start_date' => $end->copy()->subDays(29)->format('Ymd'), 'end_date' => $end->format('Ymd'),
-            'order_type' => $orderType, 'channel' => $channel,
-        ])['response'] ?? [];
-    }
-
-    /** Affiliate orders with the commission the seller pays, placed between $from and $to (unix). */
-    public function amsConversionReport(MarketplaceShop $shop, int $from, int $to, int $page = 1, int $pageSize = 100): array
-    {
-        return $this->get($shop, '/api/v2/ams/get_conversion_report', [
-            'page_no' => $page, 'page_size' => $pageSize, 'place_order_time_start' => $from, 'place_order_time_end' => $to,
-        ])['response'] ?? [];
     }
 
     // ── Bukti sengketa retur (v2.returns) ───────────────────────────
@@ -944,6 +975,17 @@ class ShopeeClient
         return $this->unwrap($res->json() ?? [], $res->status());
     }
 
+    /** Partner-level GET (no shop, signed with partner_id + path + timestamp). */
+    private function partnerGet(string $path, array $params = []): array
+    {
+        $ts = time();
+        $url = $this->host.$path.'?'.http_build_query(['partner_id' => $this->partnerId, 'timestamp' => $ts, 'sign' => $this->sign($path, $ts)])
+            .($params ? '&'.$this->query($params) : '');
+        $res = Http::timeout(30)->acceptJson()->get($url);
+
+        return $this->unwrap($res->json() ?? [], $res->status());
+    }
+
     /** Partner-level JSON endpoint (media uploads do not belong to a single shop). */
     private function partnerPost(string $path, array $body, int $timeout = 30): array
     {
@@ -973,7 +1015,8 @@ class ShopeeClient
 
     private function unwrap(array $json, int $status): array
     {
-        if (! empty($json['error'])) {
+        // Some endpoints answer "-" for "no error" (e.g. v2.push lost-push responses).
+        if (! empty($json['error']) && $json['error'] !== '-') {
             throw new ShopeeException(($json['message'] ?? '') ?: $json['error'], $json['error']);
         }
         if ($status >= 400) {

@@ -442,6 +442,34 @@ Artisan::command('shopee:push-process {--seconds=50}', function () {
     }
 })->purpose('Apply stored Shopee Live Push events');
 \Illuminate\Support\Facades\Schedule::command('shopee:push-process')->everyFiveSeconds()->withoutOverlapping()->runInBackground();
+// Live Push messages Shopee failed to deliver (kept 3 days): stored as events for shopee:push-process, then confirmed.
+Artisan::command('shopee:push-recover', function () {
+    try {
+        $n = (new \App\Support\Shopee\ShopeePush)->recoverLost();
+    } catch (\App\Support\Shopee\ShopeeException $e) {
+        $this->warn('Push hilang Shopee: '.$e->getMessage());
+
+        return 1;
+    }
+    if ($n) {
+        $this->info("{$n} push Shopee yang hilang dipulihkan.");
+    }
+})->purpose('Recover Shopee Live Push messages that were not delivered');
+\Illuminate\Support\Facades\Schedule::command('shopee:push-recover')->everyTenMinutes()->withoutOverlapping();
+// "Perlu Dikirim" kept in step with Shopee's own list of parcels to arrange (v2.order.search_package_list).
+Artisan::command('shopee:ship-reconcile', function () {
+    foreach (\App\Models\MarketplaceShop::where('platform', 'shopee')->where('status', 'active')->where('is_demo', false)->get() as $shop) {
+        try {
+            $r = (new \App\Support\Shopee\ShopeeSync)->reconcileToShip($shop);
+            if ($r['missing'] || $r['stale']) {
+                $this->info("{$shop->shop_name}: {$r['missing']} pesanan siap kirim ditambahkan, {$r['stale']} diperbarui.");
+            }
+        } catch (\Throwable $e) {
+            $this->warn("{$shop->shop_name}: {$e->getMessage()}");
+        }
+    }
+})->purpose('Match Pesanin ready-to-ship Shopee orders with Shopee package list');
+\Illuminate\Support\Facades\Schedule::command('shopee:ship-reconcile')->everyFifteenMinutes()->withoutOverlapping();
 // Raw Shopee push log: applied/failed events older than MARKETPLACE_EVENTS_KEEP_DAYS (default 30) are deleted. Orders are untouched.
 \Illuminate\Support\Facades\Schedule::command('model:prune', ['--model' => [\App\Models\MarketplaceEvent::class]])->dailyAt('03:40')->withoutOverlapping();
 

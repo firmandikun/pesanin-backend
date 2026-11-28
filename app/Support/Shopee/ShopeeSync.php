@@ -692,6 +692,32 @@ class ShopeeSync
         }
     }
 
+    /**
+     * "Perlu Dikirim" in step with Shopee: compares the parcels Shopee says still need arranging with the orders Pesanin
+     * shows as READY_TO_SHIP, and re-reads every order where they disagree (missed push, stale status, arranged in
+     * Seller Centre). Only orders that differ are fetched, 50 per call.
+     *
+     * @return array{missing: int, stale: int} orders added to / moved out of "siap kirim"
+     */
+    public function reconcileToShip(MarketplaceShop $shop): array
+    {
+        $r = $this->api->packagesToProcess($shop);
+        $onShopee = array_flip(array_unique(array_column($r['packages'], 'order_sn')));
+        $local = $shop->orders()->where('external_status', 'READY_TO_SHIP')->where('created_at', '>=', now()->subDays(30))
+            ->pluck('external_order_sn')->filter()->all();
+        $localSet = array_flip($local);
+        $missing = array_keys(array_diff_key($onShopee, $localSet));
+        // Without the full list (huge backlog) an order absent from it isn't proof of anything: skip that half.
+        $stale = $r['complete'] ? array_values(array_filter($local, fn ($sn) => ! isset($onShopee[$sn]))) : [];
+        foreach (array_chunk([...$missing, ...$stale], 50) as $sns) {
+            foreach ($this->api->orderDetail($shop, $sns) as $d) {
+                $this->upsertOrder($shop, $d);
+            }
+        }
+
+        return ['missing' => count($missing), 'stale' => count($stale)];
+    }
+
     public function order(MarketplaceShop $shop, string $orderSn): ?Order
     {
         $detail = $this->api->orderDetail($shop, [$orderSn])[0] ?? null;

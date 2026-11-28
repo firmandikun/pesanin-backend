@@ -47,6 +47,42 @@ class ShopeePush
         return true;
     }
 
+    /**
+     * Pulls Live Push messages Shopee failed to deliver (receiver down, network, deploy) and stores them as normal
+     * events, so drain() applies them like any other push; then confirms them to Shopee. Applying an event only
+     * re-reads the order from Shopee, so a message that also arrived through the webhook does no harm.
+     *
+     * @return int messages recovered
+     */
+    public function recoverLost(int $maxPages = 10): int
+    {
+        if (! ShopeeClient::configured()) {
+            return 0;
+        }
+        $api = new ShopeeClient;
+        $n = 0;
+        for ($page = 0; $page < $maxPages; $page++) {
+            $r = $api->lostPushMessages();
+            foreach ($r['messages'] as $m) {
+                $payload = $m['payload'] ?: ['shop_id' => $m['shop_id'], 'code' => $m['code'], 'timestamp' => $m['timestamp']];
+                MarketplaceEvent::create([
+                    'platform' => 'shopee', 'shop_id' => $m['shop_id'] ?? ($payload['shop_id'] ?? null),
+                    'code' => $m['code'] ?: (int) ($payload['code'] ?? 0), 'payload' => $payload + ['recovered' => true],
+                ]);
+                $n++;
+            }
+            // Confirm only after storing: if anything above failed, Shopee keeps them for the next run.
+            if ($r['last_message_id'] !== null && $r['messages']) {
+                $api->confirmLostPush($r['last_message_id']);
+            }
+            if (! $r['has_next']) {
+                break;
+            }
+        }
+
+        return $n;
+    }
+
     /** Works through events stored but not yet applied (newest day only), oldest first, for at most $seconds. */
     public function drain(int $seconds = 50, int $limit = 500): int
     {

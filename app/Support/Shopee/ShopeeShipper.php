@@ -102,19 +102,32 @@ class ShopeeShipper
 
         foreach ($byShop as $group) {
             $shop = $group[0][0]->marketplaceShop;
-            // Package number and courier channel of each order (order detail, 50 per call).
+            // Package number, courier channel and warehouse of each order: Shopee's "to process" package list first
+            // (one call per 50 parcels, includes product_location_id), order detail for anything it didn't list.
             $pkg = [];
             try {
-                foreach (array_chunk(array_map(fn ($g) => $g[0]->external_order_sn, $group), 50) as $sns) {
+                $wanted = array_flip(array_map(fn ($g) => $g[0]->external_order_sn, $group));
+                $bySn = collect($this->api->packagesToProcess($shop)['packages'])->filter(fn ($p) => isset($wanted[$p['order_sn']]))->groupBy('order_sn');
+                foreach ($bySn as $sn => $list) {
+                    if ($list->count() === 1) { // split parcels go through arrange() one by one
+                        $pkg[$sn] = ['number' => $list[0]['package_number'], 'channel' => $list[0]['channel'], 'location' => $list[0]['location']];
+                    }
+                }
+            } catch (ShopeeException) {
+                // fall back to order detail below
+            }
+            try {
+                $missing = array_values(array_filter(array_map(fn ($g) => $g[0]->external_order_sn, $group), fn ($sn) => ! isset($pkg[$sn])));
+                foreach (array_chunk($missing, 50) as $sns) {
                     foreach ($this->api->orderDetail($shop, $sns) as $d) {
                         $list = $d['package_list'] ?? [];
                         if (count($list) === 1 && ! empty($list[0]['package_number'])) {
-                            $pkg[$d['order_sn']] = ['number' => (string) $list[0]['package_number'], 'channel' => (int) ($list[0]['logistics_channel_id'] ?? 0) ?: null];
+                            $pkg[$d['order_sn']] = ['number' => (string) $list[0]['package_number'], 'channel' => (int) ($list[0]['logistics_channel_id'] ?? 0) ?: null, 'location' => null];
                         }
                     }
                 }
             } catch (ShopeeException) {
-                $pkg = [];
+                // those orders go one by one
             }
             // Same channel + same chosen method/slot/branch → one mass call.
             $batches = [];
@@ -125,7 +138,7 @@ class ShopeeShipper
 
                     continue;
                 }
-                $key = implode('|', [$p['channel'], $opts['method'] ?? 'auto', $opts['pickup_time_id'] ?? '', $opts['branch_id'] ?? '', $opts['slug'] ?? '', $opts['sender_real_name'] ?? '']);
+                $key = implode('|', [$p['channel'], $p['location'] ?? '', $opts['method'] ?? 'auto', $opts['pickup_time_id'] ?? '', $opts['branch_id'] ?? '', $opts['slug'] ?? '', $opts['sender_real_name'] ?? '']);
                 $batches[$key][] = [$order, $opts, $p];
             }
             foreach ($batches as $batch) {
@@ -148,13 +161,13 @@ class ShopeeShipper
         [$order0, $opts0, $p0] = $chunk[0];
         $numbers = array_map(fn ($c) => $c[2]['number'], $chunk);
         try {
-            $param = $this->api->massShippingParameter($shop, $numbers, $p0['channel']);
+            $param = $this->api->massShippingParameter($shop, $numbers, $p0['channel'], $p0['location'] ?? null);
             $needed = $param['info_needed'] ?? [];
             $use = $this->pickMethod($opts0['method'] ?? 'auto', $needed);
             if (! array_key_exists($use, $needed)) {
                 throw new ShopeeException('metode pengiriman tidak tersedia untuk kirim massal');
             }
-            $r = $this->api->massShipOrder($shop, $numbers, [$use => $this->methodBody($use, (array) $needed[$use], $param, $opts0)], $p0['channel']);
+            $r = $this->api->massShipOrder($shop, $numbers, [$use => $this->methodBody($use, (array) $needed[$use], $param, $opts0)], $p0['channel'], $p0['location'] ?? null);
         } catch (ShopeeException) {
             foreach ($chunk as [$o, $opts]) {
                 $single[] = [$o, $opts];
