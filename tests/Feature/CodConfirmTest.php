@@ -141,7 +141,7 @@ class CodConfirmTest extends TestCase
     {
         $this->settings(['cod_confirm_chat' => true, 'cod_confirm_wait' => 15]);
         $o = $this->order();
-        $this->assertStringContainsString('wa.me/628110000555', CodConfirm::chatLink($o->fresh()));
+        $this->assertStringContainsString('phone=628110000555', CodConfirm::chatLink($o->fresh()));
         $this->assertStringContainsString(rawurlencode("konfirmasi pesanan {$o->code}"), CodConfirm::chatLink($o->fresh()));
 
         OrderAutomation::run();
@@ -194,7 +194,7 @@ class CodConfirmTest extends TestCase
         $r = \App\Http\Controllers\Api\PublicCheckoutController::successPayload($p, $o->fresh());
         $this->assertSame('whatsapp', $r['action']);
         $this->assertTrue($r['cod_confirm_chat']);
-        $this->assertStringContainsString('wa.me/628110000555', $r['whatsapp_url']);
+        $this->assertStringContainsString('phone=628110000555', $r['whatsapp_url']);
 
         $transfer = $this->order('081299999999', ['payment_method' => 'bank_transfer']);
         $this->assertSame('page', \App\Http\Controllers\Api\PublicCheckoutController::successPayload($p, $transfer->fresh())['action']);

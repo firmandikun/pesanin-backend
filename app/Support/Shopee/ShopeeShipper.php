@@ -77,6 +77,113 @@ class ShopeeShipper
     }
 
     /**
+     * "Atur pengiriman" for many orders with Shopee's mass API: one get_mass_shipping_parameter + one mass_ship_order
+     * + one get_mass_tracking_number per group of up to 50 single-package orders on the same courier channel, instead of
+     * three calls per order. Anything the mass path can't take (buyer cancel request, split parcels, own resi numbers,
+     * a package Shopee refused, or the mass API itself failing) goes through arrange() one by one as before.
+     *
+     * @param  list<array{0: Order, 1: array}>  $items  [order, opts] — opts as for arrange()
+     * @return array<int, array{ok: bool, error: ?string}> by order id
+     */
+    public function arrangeMany(array $items): array
+    {
+        $results = [];
+        $single = [];
+        $byShop = [];
+        foreach ($items as [$order, $opts]) {
+            $simple = $order->external_status === 'READY_TO_SHIP' && ! $order->marketplaceShop->is_demo
+                && ($opts['method'] ?? 'auto') !== 'non_integrated' && empty($opts['tracking_number']);
+            if ($simple) {
+                $byShop[$order->marketplace_shop_id][] = [$order, $opts];
+            } else {
+                $single[] = [$order, $opts];
+            }
+        }
+
+        foreach ($byShop as $group) {
+            $shop = $group[0][0]->marketplaceShop;
+            // Package number and courier channel of each order (order detail, 50 per call).
+            $pkg = [];
+            try {
+                foreach (array_chunk(array_map(fn ($g) => $g[0]->external_order_sn, $group), 50) as $sns) {
+                    foreach ($this->api->orderDetail($shop, $sns) as $d) {
+                        $list = $d['package_list'] ?? [];
+                        if (count($list) === 1 && ! empty($list[0]['package_number'])) {
+                            $pkg[$d['order_sn']] = ['number' => (string) $list[0]['package_number'], 'channel' => (int) ($list[0]['logistics_channel_id'] ?? 0) ?: null];
+                        }
+                    }
+                }
+            } catch (ShopeeException) {
+                $pkg = [];
+            }
+            // Same channel + same chosen method/slot/branch → one mass call.
+            $batches = [];
+            foreach ($group as [$order, $opts]) {
+                $p = $pkg[$order->external_order_sn] ?? null;
+                if (! $p) {
+                    $single[] = [$order, $opts];
+
+                    continue;
+                }
+                $key = implode('|', [$p['channel'], $opts['method'] ?? 'auto', $opts['pickup_time_id'] ?? '', $opts['branch_id'] ?? '', $opts['slug'] ?? '', $opts['sender_real_name'] ?? '']);
+                $batches[$key][] = [$order, $opts, $p];
+            }
+            foreach ($batches as $batch) {
+                foreach (array_chunk($batch, 50) as $chunk) {
+                    $this->massChunk($shop, $chunk, $results, $single);
+                }
+            }
+        }
+
+        foreach ($single as [$order, $opts]) {
+            $results[$order->id] = $this->arrange($order, $opts);
+        }
+
+        return $results;
+    }
+
+    /** One mass_ship_order call; refused packages fall back to arrange() for a precise error or a second chance. */
+    private function massChunk($shop, array $chunk, array &$results, array &$single): void
+    {
+        [$order0, $opts0, $p0] = $chunk[0];
+        $numbers = array_map(fn ($c) => $c[2]['number'], $chunk);
+        try {
+            $param = $this->api->massShippingParameter($shop, $numbers, $p0['channel']);
+            $needed = $param['info_needed'] ?? [];
+            $use = $this->pickMethod($opts0['method'] ?? 'auto', $needed);
+            if (! array_key_exists($use, $needed)) {
+                throw new ShopeeException('metode pengiriman tidak tersedia untuk kirim massal');
+            }
+            $r = $this->api->massShipOrder($shop, $numbers, [$use => $this->methodBody($use, (array) $needed[$use], $param, $opts0)], $p0['channel']);
+        } catch (ShopeeException) {
+            foreach ($chunk as [$o, $opts]) {
+                $single[] = [$o, $opts];
+            }
+
+            return;
+        }
+        $ok = [];
+        foreach ($chunk as [$o, $opts, $p]) {
+            if (in_array($p['number'], $r['success'], true)) {
+                ShopeeSync::markArranged($o);
+                $results[$o->id] = ['ok' => true, 'error' => null];
+                $ok[$p['number']] = $o;
+            } else {
+                $single[] = [$o, $opts];
+            }
+        }
+        if ($ok) {
+            try {
+                foreach ($this->api->massTrackingNumber($shop, array_keys($ok)) as $number => $tn) {
+                    $ok[$number]->update(['tracking_number' => $tn]);
+                }
+            } catch (ShopeeException) {
+                // issued asynchronously; refreshAwb / next sync picks it up
+            }
+        }
+    }
+
+    /**
      * Arrange shipment for a READY_TO_SHIP "Pengiriman Kilat" reservation (Shopee booking).
      *
      * @return array{ok: bool, error: ?string}

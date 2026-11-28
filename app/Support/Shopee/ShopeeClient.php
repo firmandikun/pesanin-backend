@@ -303,6 +303,48 @@ class ShopeeClient
         return $this->post($shop, '/api/v2/logistics/ship_order', ['order_sn' => $orderSn] + $method);
     }
 
+    // ── Kirim massal (v2.logistics mass_*) ─────────────────────────
+    // Up to 50 packages per call, all on the same logistics_channel_id (and product_location_id).
+
+    /** @param string[] $packageNumbers */
+    public function massShippingParameter(MarketplaceShop $shop, array $packageNumbers, ?int $channelId = null): array
+    {
+        return $this->post($shop, '/api/v2/logistics/get_mass_shipping_parameter', array_filter([
+            'package_list' => array_map(fn ($p) => ['package_number' => (string) $p], array_values($packageNumbers)),
+            'logistics_channel_id' => $channelId,
+        ], fn ($v) => $v !== null))['response'] ?? [];
+    }
+
+    /**
+     * @param string[] $packageNumbers
+     * @param array $method ['pickup' => [...]] | ['dropoff' => [...]] | ['non_integrated' => [...]]
+     * @return array{success: string[], fail: array<string, string>} package_number => Shopee's reason
+     */
+    public function massShipOrder(MarketplaceShop $shop, array $packageNumbers, array $method, ?int $channelId = null): array
+    {
+        $res = $this->post($shop, '/api/v2/logistics/mass_ship_order', array_filter([
+            'package_list' => array_map(fn ($p) => ['package_number' => (string) $p], array_values($packageNumbers)),
+            'logistics_channel_id' => $channelId,
+        ], fn ($v) => $v !== null) + $method);
+        $r = $res['response'] ?? $res; // the reference documents the lists both inside and outside "response"
+
+        return [
+            'success' => array_map(fn ($s) => (string) $s['package_number'], $r['success_list'] ?? []),
+            'fail' => collect($r['fail_list'] ?? [])->mapWithKeys(fn ($f) => [(string) $f['package_number'] => (string) ($f['fail_reason'] ?? 'ditolak Shopee')])->all(),
+        ];
+    }
+
+    /** @param string[] $packageNumbers @return array<string, string> package_number => tracking_number (issued ones only) */
+    public function massTrackingNumber(MarketplaceShop $shop, array $packageNumbers): array
+    {
+        $r = $this->post($shop, '/api/v2/logistics/get_mass_tracking_number', [
+            'package_list' => array_map(fn ($p) => ['package_number' => (string) $p], array_values($packageNumbers)),
+        ])['response'] ?? [];
+
+        return collect($r['success_list'] ?? [])->filter(fn ($s) => ! empty($s['tracking_number']))
+            ->mapWithKeys(fn ($s) => [(string) $s['package_number'] => (string) $s['tracking_number']])->all();
+    }
+
     public function bookingShippingParameter(MarketplaceShop $shop, string $bookingSn): array
     {
         return $this->get($shop, '/api/v2/logistics/get_booking_shipping_parameter', ['booking_sn' => $bookingSn])['response'] ?? [];
@@ -515,6 +557,100 @@ class ShopeeClient
     public function itemLimit(MarketplaceShop $shop, int $categoryId): array
     {
         return $this->get($shop, '/api/v2/product/get_item_limit', ['category_id' => $categoryId])['response'] ?? [];
+    }
+
+    // ── Affiliate (AMS) ─────────────────────────────────────────────
+    // Needs the "Affiliate Marketing Solution Management" permission on the Shopee app.
+    // (Shopee Video and Livestream are User-level APIs: they need a separate user authorisation, not the shop token.)
+
+    /** Latest date AMS metrics are computed up to (Y-m-d), from the AmsMarker. */
+    public function amsLatestDataDate(MarketplaceShop $shop): ?string
+    {
+        $d = $this->get($shop, '/api/v2/ams/get_performance_data_update_time', ['marker_type' => 'AmsMarker'])['response']['last_report_date'] ?? null;
+
+        return $d ? \Illuminate\Support\Carbon::parse((string) $d)->toDateString() : null;
+    }
+
+    /**
+     * Affiliate sales, orders, clicks and estimated commission over the last 30 days of available data.
+     * Shopee wants YYYYMMDD dates aligned with the latest data date.
+     */
+    public function amsShopPerformance(MarketplaceShop $shop, string $orderType = 'ConfirmedOrder', string $channel = 'AllChannel'): array
+    {
+        $end = \Illuminate\Support\Carbon::parse($this->amsLatestDataDate($shop) ?? now()->subDay()->toDateString());
+
+        return $this->get($shop, '/api/v2/ams/get_shop_performance', [
+            'period_type' => 'Last30d', 'start_date' => $end->copy()->subDays(29)->format('Ymd'), 'end_date' => $end->format('Ymd'),
+            'order_type' => $orderType, 'channel' => $channel,
+        ])['response'] ?? [];
+    }
+
+    /** Affiliate orders with the commission the seller pays, placed between $from and $to (unix). */
+    public function amsConversionReport(MarketplaceShop $shop, int $from, int $to, int $page = 1, int $pageSize = 100): array
+    {
+        return $this->get($shop, '/api/v2/ams/get_conversion_report', [
+            'page_no' => $page, 'page_size' => $pageSize, 'place_order_time_start' => $from, 'place_order_time_end' => $to,
+        ])['response'] ?? [];
+    }
+
+    // ── Bukti sengketa retur (v2.returns) ───────────────────────────
+
+    /**
+     * Put one proof photo on Shopee's image server for a return (multipart "upload_image", jpg/png ≤ 10 MB).
+     * @return array{url: string, thumbnail: string} for upload_proof
+     */
+    public function returnConvertImage(MarketplaceShop $shop, string $returnSn, string $bytes, string $filename): array
+    {
+        $this->ensureFreshToken($shop);
+        $path = '/api/v2/returns/convert_image';
+        $ts = time();
+        $url = $this->host.$path.'?'.http_build_query([
+            'partner_id' => $this->partnerId, 'timestamp' => $ts, 'access_token' => $shop->access_token,
+            'shop_id' => $shop->shop_id, 'sign' => $this->sign($path, $ts, $shop->access_token, $shop->shop_id),
+        ]);
+        $res = Http::timeout(60)->acceptJson()->attach('upload_image', $bytes, $filename)->post($url, ['return_sn' => $returnSn]);
+        $r = $this->unwrap($res->json() ?? [], $res->status())['response'] ?? [];
+        if (empty($r['url'])) {
+            throw new ShopeeException('Shopee tidak mengembalikan URL foto bukti.');
+        }
+
+        return ['url' => (string) $r['url'], 'thumbnail' => (string) ($r['thumbnail'] ?? $r['url'])];
+    }
+
+    /** @param array<int, array{url: string, thumbnail: string}> $photos from returnConvertImage */
+    public function returnUploadProof(MarketplaceShop $shop, string $returnSn, array $photos, ?string $description = null): void
+    {
+        $this->post($shop, '/api/v2/returns/upload_proof', array_filter([
+            'return_sn' => $returnSn, 'photo' => array_values($photos), 'description' => $description,
+        ], fn ($v) => $v !== null && $v !== []));
+    }
+
+    /** Seller's dispute proof already on Shopee: images, videos, description. */
+    public function returnQueryProof(MarketplaceShop $shop, string $returnSn): array
+    {
+        return $this->get($shop, '/api/v2/returns/query_proof', ['return_sn' => $returnSn])['response'] ?? [];
+    }
+
+    /** Only compensation disputes can be cancelled by the seller. */
+    public function returnCancelDispute(MarketplaceShop $shop, string $returnSn, string $email): array
+    {
+        return $this->post($shop, '/api/v2/returns/cancel_dispute', ['return_sn' => $returnSn, 'email' => $email])['response'] ?? [];
+    }
+
+    /** Seller-arranged return shipping: carriers and which proof fields Shopee requires. */
+    public function returnShippingCarrier(MarketplaceShop $shop, string $returnSn): array
+    {
+        return $this->get($shop, '/api/v2/returns/get_shipping_carrier', ['return_sn' => $returnSn])['response'] ?? [];
+    }
+
+    /** @param string[] $imageIds media_space image ids (max 3) */
+    public function returnUploadShippingProof(MarketplaceShop $shop, string $returnSn, int $carrierId, ?string $carrierName, ?string $trackingNumber, array $imageIds = [], ?string $remarks = null): void
+    {
+        $this->post($shop, '/api/v2/returns/upload_shipping_proof', array_filter([
+            'return_sn' => $returnSn, 'reverse_logistics_carrier_id' => $carrierId, 'reverse_logistics_carrier_name' => $carrierName,
+            'tracking_number' => $trackingNumber, 'image_id_list' => array_map(fn ($id) => ['image_id' => $id], array_slice($imageIds, 0, 3)),
+            'remarks' => $remarks,
+        ], fn ($v) => $v !== null && $v !== '' && $v !== []));
     }
 
     /** media_space upload: partner-level (no shop), multipart "image"; returns image_id usable in any shop. */

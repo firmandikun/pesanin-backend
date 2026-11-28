@@ -140,6 +140,9 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
     Route::get('/marketplace/returns', [MarketplaceController::class, 'returns']);
     Route::get('/marketplace/returns/{id}', [\App\Http\Controllers\Api\ShopeeAfterSalesController::class, 'show'])->whereNumber('id')->middleware('throttle:60,1');
     Route::post('/marketplace/returns/{id}/act', [\App\Http\Controllers\Api\ShopeeAfterSalesController::class, 'act'])->whereNumber('id')->middleware('throttle:20,1');
+    Route::get('/marketplace/returns/{id}/proof', [\App\Http\Controllers\Api\ShopeeAfterSalesController::class, 'proof'])->whereNumber('id')->middleware('throttle:60,1');
+    Route::post('/marketplace/returns/{id}/proof', [\App\Http\Controllers\Api\ShopeeAfterSalesController::class, 'uploadProof'])->whereNumber('id')->middleware('throttle:20,1');
+    Route::post('/marketplace/returns/{id}/shipping-proof', [\App\Http\Controllers\Api\ShopeeAfterSalesController::class, 'uploadShippingProof'])->whereNumber('id')->middleware('throttle:20,1');
     Route::get('/marketplace/orders/{id}', [\App\Http\Controllers\Api\ShopeeAfterSalesController::class, 'detail'])->whereNumber('id')->middleware('throttle:60,1');
     Route::post('/marketplace/orders/{id}/cancel', [\App\Http\Controllers\Api\ShopeeAfterSalesController::class, 'cancel'])->whereNumber('id')->middleware('throttle:20,1');
     Route::put('/marketplace/orders/{id}/note', [\App\Http\Controllers\Api\ShopeeAfterSalesController::class, 'note'])->whereNumber('id')->middleware('throttle:60,1');
@@ -149,6 +152,7 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
     Route::get('/marketplace/shops/{shop}/transactions', [MarketplaceController::class, 'transactions']);
     Route::get('/marketplace/shops/{shop}/transactions/export', [MarketplaceController::class, 'exportTransactions']);
     Route::get('/marketplace/shops/{shop}/statement', [MarketplaceController::class, 'statement']);
+    Route::get('/marketplace/shops/{shop}/affiliate', [MarketplaceController::class, 'affiliate'])->middleware('throttle:30,1');
     Route::delete('/marketplace/shops/{shop}', [MarketplaceController::class, 'disconnect']);
     // Chat inbox (all sources). Shopee for now; Meta channels plug in next to it.
     Route::get('/chat', [\App\Http\Controllers\Api\ShopeeChatController::class, 'conversations']);
@@ -331,6 +335,7 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
 
     Route::get('/orders/export', [OrderController::class, 'export']);
     Route::get('/orders/cs-summary', [OrderController::class, 'csSummary']);
+    Route::get('/orders/followup-queue', [OrderController::class, 'followupQueue']);
     Route::put('/orders/{order}/cs', [OrderController::class, 'assignCs']);
     Route::put('/orders/{order}/cod-confirm', [OrderController::class, 'codConfirm']);
     Route::get('/orders/{order}/shipping-rates', [\App\Http\Controllers\Api\IntegrationController::class, 'orderRates']);

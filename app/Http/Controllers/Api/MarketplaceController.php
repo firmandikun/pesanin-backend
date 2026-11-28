@@ -864,6 +864,41 @@ class MarketplaceController extends Controller
      * - Beban Operasional (Shopee Ads Manager total spend)
      * - Laba Operasional & Laba Bersih
      */
+    /**
+     * Affiliate (Shopee AMS) for one shop: last-30-day totals and recent affiliate orders with the commission paid.
+     * Needs the "Affiliate Marketing Solution Management" permission on the Shopee app; without it the reason is shown.
+     */
+    public function affiliate(Request $request, MarketplaceShop $shop)
+    {
+        $this->own($request, $shop);
+        abort_unless($shop->platform === 'shopee', 404);
+        if ($shop->is_demo) {
+            return ['performance' => null, 'orders' => [], 'error' => 'Toko contoh tidak terhubung ke Shopee.'];
+        }
+        $api = new ShopeeClient;
+        try {
+            $p = $api->amsShopPerformance($shop);
+            $rows = $api->amsConversionReport($shop, now()->subDays(30)->timestamp, now()->timestamp)['list'] ?? [];
+        } catch (ShopeeException $e) {
+            return ['performance' => null, 'orders' => [], 'error' => 'Shopee menolak: '.$e->getMessage().'. Pastikan izin Affiliate Marketing Solution aktif di app Shopee dan toko ikut program Affiliate.'];
+        }
+        $num = fn ($v) => is_numeric($v) ? (float) $v : 0.0;
+
+        return [
+            'performance' => [
+                'sales' => (int) round($num($p['sales'] ?? 0)), 'orders' => (int) ($p['orders'] ?? 0), 'items' => (int) ($p['gross_item_sold'] ?? 0),
+                'clicks' => (int) ($p['clicks'] ?? 0), 'commission' => (int) round($num($p['est_commission'] ?? 0)), 'roi' => round($num($p['roi'] ?? 0), 2),
+                'buyers' => (int) ($p['total_buyers'] ?? 0), 'new_buyers' => (int) ($p['new_buyers'] ?? 0), 'range' => $p['fetched_date_range'] ?? null,
+            ],
+            'orders' => collect($rows)->take(50)->map(fn ($r) => [
+                'order_sn' => $r['order_sn'] ?? null, 'status' => $r['order_status'] ?? null, 'placed_at' => $r['place_order_time'] ?? null,
+                'affiliate' => $r['affiliate_name'] ?? $r['affiliate_username'] ?? null, 'channel' => $r['channel'] ?? null,
+                'commission' => (int) round($num($r['order_brand_commission'] ?? 0)),
+            ])->values()->all(),
+            'error' => null,
+        ];
+    }
+
     public function statement(Request $request, MarketplaceShop $shop)
     {
         $this->own($request, $shop);

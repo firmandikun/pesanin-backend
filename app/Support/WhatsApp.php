@@ -15,9 +15,13 @@ class WhatsApp
         return str_starts_with($digits, '0') ? '62'.substr($digits, 1) : $digits;
     }
 
+    /**
+     * Click-to-chat link with the message filled in. Straight to api.whatsapp.com/send: the wa.me redirect turns
+     * emoji (4-byte UTF-8, e.g. 👋 📦) into "�" in the message.
+     */
     public static function link(?string $phone, string $message): string
     {
-        return 'https://wa.me/'.self::normalize($phone).'?text='.rawurlencode($message);
+        return 'https://api.whatsapp.com/send?phone='.self::normalize($phone).'&text='.rawurlencode($message);
     }
 
     public static function fill(string $template, Order $order): string

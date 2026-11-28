@@ -184,17 +184,27 @@ class OrderController extends Controller
     public function followup(Request $request, Order $order)
     {
         $this->authorizeOwner($request, $order);
-        $data = $request->validate(['event' => 'required|string']);
+        $data = $request->validate(['event' => 'required|string', 'message' => 'nullable|string|max:4096', 'manual' => 'nullable|boolean']);
         abort_if(\App\Support\OrderQuota::locked($order, $request->user()), 402, 'Data pembeli pesanan ini terkunci karena kuota pesanan bulan ini habis. Upgrade paket untuk membukanya.');
         $template = $request->user()->followupTemplates()->where('event', $data['event'])->firstOrFail();
         $order->load('product', 'user');
+        // The CS may edit the text in the queue before sending.
+        $message = trim((string) ($data['message'] ?? '')) ?: WhatsApp::fill($template->message, $order);
+        // Free through the official API when the buyer's 24-hour window is open; otherwise a wa.me link (also free).
+        $sent = \App\Support\FollowUp::send($request->user(), $order, $message, ! ($data['manual'] ?? false));
         $order->increment('followup_count');
         // The CS reached out to the buyer: counts as "sudah dihubungi" for Kinerja CS.
         if (! $order->cs_contacted_at) {
             $order->forceFill(['cs_contacted_at' => now()])->save();
         }
 
-        return ['url' => WhatsApp::link($order->phone, WhatsApp::fill($template->message, $order))];
+        return $sent;
+    }
+
+    /** "Antrean follow up": orders still waiting for a WhatsApp message, with the message ready to send. */
+    public function followupQueue(Request $request)
+    {
+        return ['orders' => \App\Support\FollowUp::queue($request->user()), 'window_hours' => \App\Support\FollowUp::WINDOW_HOURS];
     }
 
     /** Change an order's CS penanggung jawab, or mark it contacted / not contacted. */

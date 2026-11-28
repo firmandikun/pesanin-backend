@@ -161,8 +161,13 @@ class LabelController extends Controller
         $shipper = new ShopeeShipper;
         $done = [];
         $failed = [];
-        foreach ($this->shopeeOrders($request, $orderItems->keys()->all()) as $order) {
-            $r = $shipper->arrange($order, $orderItems[$order->id]);
+        // Several orders: Shopee's mass API (one call per 50 parcels on the same courier); one order: the usual path.
+        $orders = $this->shopeeOrders($request, $orderItems->keys()->all());
+        $results = $orders->count() > 1
+            ? $shipper->arrangeMany($orders->map(fn ($o) => [$o, $orderItems[$o->id]])->values()->all())
+            : $orders->mapWithKeys(fn ($o) => [$o->id => $shipper->arrange($o, $orderItems[$o->id])])->all();
+        foreach ($orders as $order) {
+            $r = $results[$order->id] ?? ['ok' => false, 'error' => 'tidak diproses'];
             $r['ok'] ? $done[] = $order->code : $failed[] = ['code' => $order->code, 'error' => $r['error']];
         }
         foreach ($this->shopeeBookings($request, $bookingItems->keys()->all()) as $booking) {

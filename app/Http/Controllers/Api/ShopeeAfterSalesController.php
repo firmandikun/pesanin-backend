@@ -159,18 +159,19 @@ class ShopeeAfterSalesController extends Controller
     {
         $r = $this->ret($request, $id);
         $d = $request->validate([
-            'action' => 'required|in:accept,offer,accept_offer,dispute',
+            'action' => 'required|in:accept,offer,accept_offer,dispute,cancel_dispute',
             'solution' => 'required_if:action,offer|nullable|string|max:40',
             'amount' => 'required_if:action,offer|nullable|integer|min:0',
             'reason_id' => 'required_if:action,dispute|nullable|integer',
             'text' => 'required_if:action,dispute|nullable|string|min:10|max:1000',
-            'email' => 'required_if:action,dispute|nullable|email',
+            'email' => 'required_if:action,dispute,cancel_dispute|nullable|email',
         ]);
         $this->shopee(fn () => match ($d['action']) {
             'accept' => $this->api($r, 'POST', 'confirm'),
             'offer' => $this->api($r, 'POST', 'offer', ['proposed_solution' => $d['solution'], 'proposed_adjusted_refund_amount' => (float) $d['amount']]),
             'accept_offer' => $this->api($r, 'POST', 'accept_offer'),
             'dispute' => $this->api($r, 'POST', 'dispute', ['email' => $d['email'], 'dispute_reason' => (int) $d['reason_id'], 'dispute_text_reason' => $d['text']]),
+            'cancel_dispute' => (new ShopeeClient)->returnCancelDispute($r->marketplaceShop, $r->return_sn, $d['email']),
         });
         try {
             $this->refresh($r);
@@ -178,13 +179,80 @@ class ShopeeAfterSalesController extends Controller
             // the next sync picks up the new status
         }
         ActivityLog::record($request->user(), 'order.shopee_return', match ($d['action']) {
-            'accept' => 'Menyetujui', 'offer' => 'Menawarkan solusi untuk', 'accept_offer' => 'Menerima tawaran pembeli untuk', default => 'Mengajukan sengketa',
+            'accept' => 'Menyetujui', 'offer' => 'Menawarkan solusi untuk', 'accept_offer' => 'Menerima tawaran pembeli untuk',
+            'cancel_dispute' => 'Membatalkan sengketa', default => 'Mengajukan sengketa',
         }." pengembalian Shopee {$r->return_sn}");
 
         return ['return' => $r->fresh(), 'message' => match ($d['action']) {
             'accept' => 'Pengembalian disetujui di Shopee.', 'offer' => 'Tawaran dikirim ke pembeli.',
-            'accept_offer' => 'Tawaran pembeli diterima.', default => 'Sengketa diajukan ke Shopee.',
+            'accept_offer' => 'Tawaran pembeli diterima.', 'cancel_dispute' => 'Sengketa dibatalkan.', default => 'Sengketa diajukan ke Shopee.',
         }];
+    }
+
+    /** Bukti sengketa: what the seller already sent to Shopee, and whether a seller-arranged return needs shipping proof. */
+    public function proof(Request $request, int $id)
+    {
+        $r = $this->ret($request, $id);
+        $api = new ShopeeClient;
+        $p = $this->shopee(fn () => $api->returnQueryProof($r->marketplaceShop, $r->return_sn));
+        try {
+            $carrier = $api->returnShippingCarrier($r->marketplaceShop, $r->return_sn);
+        } catch (ShopeeException) {
+            $carrier = []; // not a seller-arranged return
+        }
+        $media = fn ($list) => collect(is_array($list) ? $list : [])->filter(fn ($x) => is_array($x) && ! empty($x['url']))
+            ->map(fn ($x) => ['url' => $x['url'], 'thumbnail' => $x['thumbnail'] ?? $x['url']])->values()->all();
+
+        return [
+            'images' => $media($p['image'] ?? null), 'videos' => $media($p['video'] ?? null), 'description' => $p['description'] ?? null,
+            'shipping' => $carrier ? [
+                'mandatory' => (bool) ($carrier['is_shipping_proof_mandatory'] ?? false),
+                'uploaded' => (bool) ($carrier['has_uploaded_seller_arrange_proof'] ?? false),
+                'tracking_required' => (bool) ($carrier['shipping_proof_template'][0]['is_tracking_number_required'] ?? false),
+                'image_required' => (bool) ($carrier['shipping_proof_template'][0]['is_shipping_image_file_mandatory'] ?? false),
+                'carriers' => collect($carrier['reverse_logistics_carrier_list'] ?? [])->map(fn ($c) => ['id' => (int) $c['reverse_logistics_carrier_id'], 'name' => (string) ($c['reverse_logistics_carrier_name'] ?? '')])->values()->all(),
+            ] : null,
+        ];
+    }
+
+    /** Send photo proof (e.g. stills from the packing video) and a description for the dispute. Shopee takes photos only. */
+    public function uploadProof(Request $request, int $id)
+    {
+        $r = $this->ret($request, $id);
+        $d = $request->validate([
+            'photos' => 'required|array|min:1|max:9',
+            'photos.*' => 'file|mimes:jpg,jpeg,png|max:10240',
+            'description' => 'nullable|string|max:1000',
+        ]);
+        $api = new ShopeeClient;
+        $photos = $this->shopee(fn () => array_map(
+            fn ($f) => $api->returnConvertImage($r->marketplaceShop, $r->return_sn, $f->get(), $f->getClientOriginalName() ?: 'bukti.jpg'),
+            $d['photos'],
+        ));
+        $this->shopee(fn () => $api->returnUploadProof($r->marketplaceShop, $r->return_sn, $photos, $d['description'] ?? null));
+        ActivityLog::record($request->user(), 'order.shopee_return', 'Mengirim '.count($photos)." foto bukti sengketa Shopee {$r->return_sn}");
+
+        return ['message' => count($photos).' foto bukti terkirim ke Shopee.', 'photos' => $photos];
+    }
+
+    /** Seller-arranged return shipping proof: courier, resi and up to 3 photos. */
+    public function uploadShippingProof(Request $request, int $id)
+    {
+        $r = $this->ret($request, $id);
+        $d = $request->validate([
+            'carrier_id' => 'required|integer',
+            'carrier_name' => 'nullable|string|max:100',
+            'tracking_number' => 'nullable|string|max:100',
+            'photos' => 'nullable|array|max:3',
+            'photos.*' => 'file|mimes:jpg,jpeg,png|max:10240',
+            'remarks' => 'nullable|string|max:500',
+        ]);
+        $api = new ShopeeClient;
+        $ids = $this->shopee(fn () => array_map(fn ($f) => $api->uploadImage($f->get(), $f->getClientOriginalName() ?: 'bukti.jpg'), $d['photos'] ?? []));
+        $this->shopee(fn () => $api->returnUploadShippingProof($r->marketplaceShop, $r->return_sn, (int) $d['carrier_id'], $d['carrier_name'] ?? null, $d['tracking_number'] ?? null, $ids, $d['remarks'] ?? null));
+        ActivityLog::record($request->user(), 'order.shopee_return', "Mengirim bukti pengiriman retur Shopee {$r->return_sn}");
+
+        return ['message' => 'Bukti pengiriman retur terkirim ke Shopee.'];
     }
 
     /** Rincian Pesanan (like Seller Centre): order, income breakdown, history and any return request. */

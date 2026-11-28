@@ -93,8 +93,11 @@ class OrderAutomation
                 ->whereRaw('COALESCE(paid_at, created_at) >= ?', [now()->subDays(self::RECENT_DAYS)])
                 ->orderBy('id')->limit(30)->get();
             $orders = self::freshFromShopee($orders);
+            $opts = ['method' => $pref, 'sender_real_name' => $sender];
+            // Several at once through Shopee's mass API (falls back to one by one on its own).
+            $results = $orders->count() > 1 ? $shipper->arrangeMany($orders->map(fn ($o) => [$o, $opts])->values()->all()) : [];
             foreach ($orders as $order) {
-                $r = $shipper->arrange($order, ['method' => $pref, 'sender_real_name' => $sender]);
+                $r = $results[$order->id] ?? $shipper->arrange($order, $opts);
                 if ($r['ok']) {
                     $order->update(['auto_ship_error' => null]);
                     $done++;
