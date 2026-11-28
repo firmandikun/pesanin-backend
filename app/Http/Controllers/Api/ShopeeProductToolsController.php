@@ -161,6 +161,55 @@ class ShopeeProductToolsController extends Controller
         return ['ok' => true, 'name' => trim($d['name'])];
     }
 
+    /** Variasi produk: tiers and models straight from Shopee. */
+    public function variations(Request $request, int $shop, int $item)
+    {
+        $s = $this->shop($request, $shop);
+
+        return $this->shopee(fn () => (new \App\Support\Shopee\ShopeeVariations)->get($s, $item));
+    }
+
+    /** Add a variation option (e.g. a new colour); its models get the same price and stock. */
+    public function addOption(Request $request, int $shop, int $item)
+    {
+        $s = $this->shop($request, $shop);
+        $d = $request->validate(['tier' => 'required|integer|min:0|max:1', 'name' => 'required|string|max:30', 'price' => 'required|integer|min:100|max:1000000000',
+            'stock' => 'required|integer|min:0|max:999999', 'sku_prefix' => 'nullable|string|max:40']);
+        $n = $this->shopee(fn () => (new \App\Support\Shopee\ShopeeVariations)->addOption($s, $item, (int) $d['tier'], trim($d['name']), (int) $d['price'], (int) $d['stock'], $d['sku_prefix'] ?? null));
+        \App\Models\ActivityLog::record($request->user(), 'marketplace.variation', "Menambah variasi \"{$d['name']}\" ({$n} model) produk Shopee {$item}");
+
+        return ['created' => $n, 'variations' => $this->shopee(fn () => (new \App\Support\Shopee\ShopeeVariations)->get($s, $item))];
+    }
+
+    public function deleteModel(Request $request, int $shop, int $item, int $model)
+    {
+        $s = $this->shop($request, $shop);
+        $this->shopee(fn () => (new \App\Support\Shopee\ShopeeVariations)->deleteModel($s, $item, $model));
+        \App\Models\ActivityLog::record($request->user(), 'marketplace.variation', "Menghapus variasi {$model} produk Shopee {$item}");
+
+        return ['ok' => true];
+    }
+
+    /** Delete the product from Shopee for good (archiving = unlist is the reversible option). */
+    public function deleteItem(Request $request, int $shop, int $item)
+    {
+        $s = $this->shop($request, $shop);
+        $this->shopee(fn () => (new \App\Support\Shopee\ShopeeVariations)->deleteItem($s, $item));
+        \App\Models\ActivityLog::record($request->user(), 'marketplace.product_delete', "Menghapus produk Shopee {$item} dari {$s->shop_name}");
+
+        return ['ok' => true];
+    }
+
+    /** Promotions (Shopee campaigns, flash sale, discounts) each item is in now or soon. ?item_ids=1,2 (≤ 200). */
+    public function itemPromotions(Request $request, int $shop)
+    {
+        $s = $this->shop($request, $shop);
+        $ids = array_slice(array_filter(array_map('intval', explode(',', (string) $request->query('item_ids')))), 0, 200);
+        abort_unless($ids, 422, 'Pilih produk dulu.');
+
+        return ['items' => (object) $this->shopee(fn () => (new \App\Support\Shopee\ShopeeVariations)->promotions($s, $ids))];
+    }
+
     /** Product performance report combining Shopee get_item_extra_info snapshots with period order sales. */
     /** Cek Margin: profit per unit of every variant (price − Shopee fees − HPP − ads), losing / thin ones first. */
     public function margins(Request $request)

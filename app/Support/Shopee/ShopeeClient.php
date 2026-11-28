@@ -219,6 +219,43 @@ class ShopeeClient
         return collect($res['response']['failure_list'] ?? [])->mapWithKeys(fn ($f) => [(int) ($f['item_id'] ?? 0) => (string) ($f['failed_reason'] ?? 'ditolak Shopee')])->all();
     }
 
+    /**
+     * Promotions an item is in now or soon (Shopee campaigns, flash sale, discounts…), per model.
+     * @param int[] $itemIds up to 50 @return array<int, list<array>> item_id => promotions
+     */
+    public function itemPromotions(MarketplaceShop $shop, array $itemIds): array
+    {
+        $r = $this->get($shop, '/api/v2/product/get_item_promotion', ['item_id_list' => implode(',', array_map('intval', $itemIds))])['response'] ?? [];
+
+        return collect($r['success_list'] ?? [])->mapWithKeys(fn ($s) => [(int) $s['item_id'] => array_values($s['promotion'] ?? [])])->all();
+    }
+
+    /** Delete a product from the Shopee shop for good (Shopee refuses items with ongoing orders or promotions). */
+    public function deleteItem(MarketplaceShop $shop, int $itemId): void
+    {
+        $this->post($shop, '/api/v2/product/delete_item', ['item_id' => $itemId]);
+    }
+
+    public function deleteModel(MarketplaceShop $shop, int $itemId, int $modelId): void
+    {
+        $this->post($shop, '/api/v2/product/delete_model', ['item_id' => $itemId, 'model_id' => $modelId]);
+    }
+
+    /** @param list<array{tier_index: int[], original_price: float, seller_stock: array, model_sku?: string}> $models */
+    public function addModels(MarketplaceShop $shop, int $itemId, array $models): array
+    {
+        return $this->post($shop, '/api/v2/product/add_model', ['item_id' => $itemId, 'model_list' => $models])['response']['model'] ?? [];
+    }
+
+    /**
+     * Replace the item's variation tiers (standardise format; variation_id / option_id 0 = seller-defined)
+     * and map every existing model to its tier_index.
+     */
+    public function updateTierVariation(MarketplaceShop $shop, int $itemId, array $tiers, array $modelList): void
+    {
+        $this->post($shop, '/api/v2/product/update_tier_variation', ['item_id' => $itemId, 'standardise_tier_variation' => $tiers, 'model_list' => $modelList]);
+    }
+
     public function modelList(MarketplaceShop $shop, int $itemId): array
     {
         return $this->get($shop, '/api/v2/product/get_model_list', ['item_id' => $itemId])['response'] ?? [];

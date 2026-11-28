@@ -292,6 +292,11 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
         Route::post('/sku/preview', 'skuPreview')->middleware('throttle:30,1');
         Route::post('/sku/save', 'skuSave')->middleware('throttle:10,1');
         Route::put('/text/{shop}/{item}', 'updateText')->whereNumber(['shop', 'item'])->middleware('throttle:30,1');
+        Route::get('/variations/{shop}/{item}', 'variations')->whereNumber(['shop', 'item'])->middleware('throttle:60,1');
+        Route::post('/variations/{shop}/{item}/option', 'addOption')->whereNumber(['shop', 'item'])->middleware('throttle:20,1');
+        Route::delete('/variations/{shop}/{item}/models/{model}', 'deleteModel')->whereNumber(['shop', 'item', 'model'])->middleware('throttle:30,1');
+        Route::delete('/items/{shop}/{item}', 'deleteItem')->whereNumber(['shop', 'item'])->middleware('throttle:20,1');
+        Route::get('/item-promotions/{shop}', 'itemPromotions')->whereNumber('shop')->middleware('throttle:30,1');
     });
     Route::put('/marketplace/listings/{listing}/link', [MarketplaceController::class, 'link']);
     Route::put('/marketplace/listings/{listing}/stock', [MarketplaceController::class, 'stock']);
