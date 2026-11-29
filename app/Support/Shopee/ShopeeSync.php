@@ -802,6 +802,7 @@ class ShopeeSync
         // Right after "Atur pengiriman" Shopee can still report READY_TO_SHIP for a while;
         // don't let that stale read move an arranged order back to "Perlu dikirim".
         $existing = $existingOrder ?? Order::where('marketplace_shop_id', $shop->id)->where('external_order_sn', $d['order_sn'])->first();
+        $prevStatus = $existing?->external_status;
         if (($d['order_status'] ?? null) === 'READY_TO_SHIP' && $existing && Cache::has(self::arrangedKey($existing->id))) {
             $d['order_status'] = 'PROCESSED';
         }
@@ -880,6 +881,17 @@ class ShopeeSync
 
         // Stok master lintas toko: deduct a new order once from the shared stock, restore it when cancelled.
         \App\Support\MasterStock::applyOrder($order);
+
+        if ($existing && in_array($prevStatus, ['UNPAID', 'PENDING'], true) && $order->external_status === 'READY_TO_SHIP' && (! $order->created_at || $order->created_at->gte(now()->subHours(6))) && ! \App\Support\Notifier::$muted) {
+            \App\Support\Notifier::send(
+                $shop->user_id,
+                'order',
+                'Pesanan Shopee siap diproses',
+                trim(implode(' · ', array_filter([$order->external_order_sn, $shop->shop_name, 'Rp'.number_format((float) $order->total, 0, ',', '.')]))),
+                "/marketplace/orders/{$order->id}",
+                $order->id,
+            );
+        }
 
         $pkgTracking = ($d['package_list'][0]['tracking_number'] ?? '') ?: null;
         if ($pkgTracking && ! $order->tracking_number) {
