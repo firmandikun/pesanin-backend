@@ -24,6 +24,7 @@ class StoreController extends Controller
             'url' => $store ? rtrim(config('app.frontend_url'), '/')."/toko/{$store->slug}" : null,
             'templates' => collect(StoreTemplates::all())->map(fn ($t, $k) => ['key' => $k, 'name' => $t['name'], 'description' => $t['description'], 'theme' => $t['theme']])->values(),
             'fonts' => StoreTemplates::FONTS,
+            'styles' => StoreTemplates::STYLES,
             'section_types' => StoreTemplates::SECTION_TYPES,
             // Every product of the seller, with whether the store can sell it (own physical stock only).
             'products' => Product::where('user_id', $user->id)->orderBy('name')->get(['id', 'name', 'images', 'category', 'price', 'sale_price', 'status', 'type', 'dropship_product_id'])
@@ -72,6 +73,7 @@ class StoreController extends Controller
             'theme.card' => 'nullable|in:border,shadow,flat',
             'theme.hero' => 'nullable|in:split,full,center',
             'theme.columns' => 'nullable|integer|in:2,3,4,5,6',
+            'theme.style' => ['nullable', Rule::in(StoreTemplates::STYLES)],
             'sections' => 'present|array|max:30',
             'sections.*.id' => 'required|string|max:20',
             'sections.*.type' => ['required', Rule::in(StoreTemplates::SECTION_TYPES)],

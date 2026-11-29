@@ -18,6 +18,9 @@ class StoreTemplates
     public const SECTION_TYPES = ['announcement', 'slider', 'hero', 'banners', 'categories', 'flash_sale', 'products', 'vouchers', 'usp',
         'image_text', 'text', 'video', 'testimonials', 'about', 'faq', 'contact'];
 
+    /** Design styles: each changes the header, product cards, section headings, buttons and footer. */
+    public const STYLES = ['marketplace', 'butik', 'modern', 'bold'];
+
     public const FONTS = ['Inter', 'Poppins', 'Plus Jakarta Sans', 'DM Sans', 'Manrope', 'Playfair Display', 'Lora', 'Nunito', 'Montserrat', 'Outfit'];
 
     /** @return array<string, array{name: string, description: string, theme: array, sections: array}> */
@@ -44,7 +47,7 @@ class StoreTemplates
             'fashion' => [
                 'name' => 'Modern Minimal',
                 'description' => 'Hitam-putih, foto besar, tipografi tegas. Untuk fashion, hijab, tas, sepatu.',
-                'theme' => self::theme('#111111', '#c8a165', '#ffffff', '#ffffff', '#111111', 'Manrope', 'Playfair Display', 'none', 'flat', 4),
+                'theme' => self::theme('#111111', '#c8a165', '#ffffff', '#ffffff', '#111111', 'Manrope', 'Playfair Display', 'none', 'flat', 4, 'butik'),
                 'sections' => [
                     self::announcement('Koleksi baru setiap Jumat · Tukar ukuran gratis 7 hari'),
                     ['type' => 'hero', 'title' => 'New Season Collection', 'subtitle' => 'Potongan bersih, bahan premium, nyaman dipakai seharian.', 'button' => 'Belanja Koleksi', 'layout' => 'full', 'image' => self::photo('fashion-1')],
@@ -60,7 +63,7 @@ class StoreTemplates
             'kuliner' => [
                 'name' => 'Kuliner Hangat',
                 'description' => 'Warna menggugah selera dan menu yang mudah dipilih. Untuk makanan, camilan, frozen food.',
-                'theme' => self::theme('#d9480f', '#fcc419', '#fff8f0', '#ffffff', '#2b1a10', 'Nunito', 'Poppins', 'lg', 'shadow', 4),
+                'theme' => self::theme('#d9480f', '#fcc419', '#fff8f0', '#ffffff', '#2b1a10', 'Nunito', 'Poppins', 'lg', 'shadow', 4, 'modern'),
                 'sections' => [
                     self::announcement('Order sebelum jam 14.00, dikirim hari ini juga'),
                     self::slider([['Enaknya Bikin Nagih', 'Tanpa pengawet, praktis disajikan kapan saja', '#d9480f', '#f76707', 'food-1'], ['Paket Hemat Keluarga', 'Lebih banyak, lebih hemat', '#e8590c', '#fab005', 'food-2']]),
@@ -76,7 +79,7 @@ class StoreTemplates
             'kecantikan' => [
                 'name' => 'Beauty Elegan',
                 'description' => 'Lembut, bersih, dan meyakinkan. Untuk skincare, kosmetik, perawatan diri.',
-                'theme' => self::theme('#c2255c', '#f3d9e5', '#fff7fa', '#ffffff', '#3b1f2b', 'Plus Jakarta Sans', 'Lora', 'lg', 'border', 4),
+                'theme' => self::theme('#c2255c', '#f3d9e5', '#fff7fa', '#ffffff', '#3b1f2b', 'Plus Jakarta Sans', 'Lora', 'lg', 'border', 4, 'butik'),
                 'sections' => [
                     self::announcement('100% original & terdaftar BPOM · Gratis sample setiap pembelian'),
                     ['type' => 'hero', 'title' => 'Kulit Sehat Bercahaya Setiap Hari', 'subtitle' => 'Diformulasikan untuk kulit tropis, aman untuk kulit sensitif.', 'button' => 'Temukan Produkmu', 'layout' => 'split', 'image' => self::photo('beauty-1')],
@@ -92,7 +95,7 @@ class StoreTemplates
             'herbal' => [
                 'name' => 'Alami & Sehat',
                 'description' => 'Hijau segar yang terpercaya. Untuk herbal, suplemen, dan produk kesehatan.',
-                'theme' => self::theme('#2b8a3e', '#fab005', '#f4faf5', '#ffffff', '#14321d', 'Nunito', 'Montserrat', 'md', 'border', 4),
+                'theme' => self::theme('#2b8a3e', '#fab005', '#f4faf5', '#ffffff', '#14321d', 'Nunito', 'Montserrat', 'md', 'border', 4, 'modern'),
                 'sections' => [
                     self::announcement('Bersertifikat BPOM & Halal · COD seluruh Indonesia'),
                     self::slider([['Sehat Alami dari Bahan Nusantara', 'Diolah modern, tanpa bahan kimia berbahaya', '#2b8a3e', '#40c057', 'herbal-2'], ['Bisa Bayar di Tempat', 'Kirim ke seluruh Indonesia', '#087f5b', '#20c997', 'herbal-1']]),
@@ -108,7 +111,7 @@ class StoreTemplates
             'gadget' => [
                 'name' => 'Tech Store',
                 'description' => 'Gelap, tegas, dan modern. Untuk gadget, aksesoris HP, elektronik.',
-                'theme' => self::theme('#1c7ed6', '#22b8cf', '#f1f3f5', '#ffffff', '#101828', 'Outfit', 'Outfit', 'md', 'shadow', 5),
+                'theme' => self::theme('#1c7ed6', '#22b8cf', '#f1f3f5', '#ffffff', '#101828', 'Outfit', 'Outfit', 'md', 'shadow', 5, 'bold'),
                 'sections' => [
                     self::announcement('Garansi resmi · Packing bubble wrap + asuransi pengiriman'),
                     self::slider([['Gadget Original, Garansi Resmi', 'Harga bersaing, stok selalu update', '#0b1220', '#1c7ed6', 'tech-1'], ['Aksesoris Terlengkap', 'Charger, kabel, casing, earphone', '#101828', '#22b8cf', 'tech-3']]),
@@ -132,10 +135,10 @@ class StoreTemplates
         ];
     }
 
-    private static function theme(string $primary, string $accent, string $bg, string $surface, string $text, string $font, string $heading, string $radius, string $card, int $columns): array
+    private static function theme(string $primary, string $accent, string $bg, string $surface, string $text, string $font, string $heading, string $radius, string $card, int $columns, string $style = 'marketplace'): array
     {
         return ['primary' => $primary, 'accent' => $accent, 'background' => $bg, 'surface' => $surface, 'text' => $text,
-            'font' => $font, 'heading_font' => $heading, 'radius' => $radius, 'card' => $card, 'columns' => $columns];
+            'font' => $font, 'heading_font' => $heading, 'radius' => $radius, 'card' => $card, 'columns' => $columns, 'style' => $style];
     }
 
     private static function announcement(string $text): array

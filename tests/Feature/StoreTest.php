@@ -88,6 +88,13 @@ class StoreTest extends TestCase
         array_pop($s['sections']);
         $this->putJson('/api/store', $s)->assertOk()->assertJsonPath('slug', 'dapur-ani')->assertJsonPath('theme.primary', '#123456');
 
+        // Design style is validated.
+        $s['theme']['style'] = 'butik';
+        $this->putJson('/api/store', $s)->assertOk()->assertJsonPath('theme.style', 'butik');
+        $s['theme']['style'] = 'neon';
+        $this->putJson('/api/store', $s)->assertStatus(422)->assertJsonValidationErrors('theme.style');
+        $this->assertCount(4, collect(\App\Support\StoreTemplates::all())->pluck('theme.style')->unique(), 'every store style is used by a template');
+
         // Switching template changes the look; the sections stay when asked to keep them.
         $this->postJson('/api/store/template', ['template' => 'kecantikan', 'replace_sections' => false])->assertOk()->assertJsonPath('theme.primary', '#c2255c')
             ->assertJsonPath('sections.0.text', '<b>Promo</b> akhir bulan');
