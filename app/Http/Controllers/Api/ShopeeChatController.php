@@ -64,7 +64,13 @@ class ShopeeChatController extends Controller
             ? MetaChatController::inbox($request->user(), $channel ?: null, $channel ? $request->query('source') : null, $request->boolean('refresh'))
             : ['conversations' => [], 'errors' => []];
         $wa = in_array('whatsapp', $allowed, true) && in_array($channel, [null, '', 'whatsapp'], true) ? WhatsAppChatController::inbox($request->user(), $channel === 'whatsapp' ? $request->query('source') : null) : [];
-        $out = array_merge($out, $meta['conversations'], $wa);
+        // Toko Online buyers chatting from the store (every seller with a store, whatever the plan).
+        $store = \App\Models\Store::where('user_id', $request->user()->id)->first(['id', 'name']);
+        if ($store) {
+            $allowed[] = 'store';
+        }
+        $storeChats = $store && in_array($channel, [null, '', 'store'], true) ? \App\Support\StoreBuyer::inbox($request->user(), $channel === 'store' ? $request->query('source') : null) : [];
+        $out = array_merge($out, $meta['conversations'], $wa, $storeChats);
         usort($out, fn ($a, $b) => [$b['pinned'], $b['at']] <=> [$a['pinned'], $a['at']]);
         $out = InboxController::decorate($request->user(), $out);
 
@@ -80,6 +86,7 @@ class ShopeeChatController extends Controller
                 ['id' => 'instagram', 'label' => 'Instagram', 'available' => $pages->whereNotNull('ig_id')->isNotEmpty(), 'sources' => $pages->whereNotNull('ig_id')->map(fn ($p) => ['id' => $p['id'], 'name' => '@'.$p['ig_username']])->values()],
                 ['id' => 'whatsapp', 'label' => 'WhatsApp', 'available' => (bool) ($waI = WhatsAppChatController::integration($request->user())),
                     'sources' => $waI ? [['id' => $waI->settings['phone_number_id'] ?? '', 'name' => $waI->settings['display_phone'] ?? 'WhatsApp']] : []],
+                ['id' => 'store', 'label' => 'Toko Online', 'available' => (bool) $store, 'sources' => $store ? [['id' => $store->id, 'name' => $store->name]] : []],
             ], fn ($c) => in_array($c['id'], $allowed, true))),
             'available' => in_array('shopee', $allowed, true) ? $shops->isNotEmpty() && count($errors) < $shops->count() : true,
             'reason' => ! in_array('shopee', $allowed, true) ? null : ($shops->isEmpty() ? 'Belum ada toko Shopee terhubung.' : ($errors ? implode(' · ', $errors) : null)),

@@ -89,6 +89,30 @@ class StoreCheckout
         return $m ?: ['bank_transfer'];
     }
 
+    /** E-payment channels a buyer can pick (Midtrans), as in the product checkout. */
+    public const CHANNELS = ['bri_va', 'bca_va', 'qris', 'mandiri_bill', 'bni_va'];
+
+    /**
+     * What the cart can be paid with: the store's methods that every product in it allows (each product's own
+     * "Metode pembayaran" setting), and the e-payment channels every product allows (none set = all).
+     *
+     * @return array{0: array<int, string>, 1: array<int, string>}
+     */
+    public static function cartPayment(Store $store, Collection $products): array
+    {
+        $methods = self::paymentMethods($store);
+        $channels = self::CHANNELS;
+        foreach ($products as $p) {
+            $methods = array_values(array_intersect($methods, CheckoutService::paymentMethods($p)));
+            $own = $p->form_settings['payment']['epayment']['channels'] ?? [];
+            if (is_array($own) && $own) {
+                $channels = array_values(array_intersect($channels, $own));
+            }
+        }
+
+        return [$methods, $channels];
+    }
+
     /**
      * Cart lines priced from the database. Throws a validation error naming the line when a product is gone,
      * a variant is missing, or the quantity is under the minimum.
@@ -138,7 +162,8 @@ class StoreCheckout
         $subtotal = array_sum(array_map(fn ($l) => $l['price'] * $l['qty'], $lines));
         $qty = array_sum(array_column($lines, 'qty'));
         $weight = max(1, array_sum(array_map(fn ($l) => $l['weight'] * $l['qty'], $lines)));
-        $method = $input['payment_method'] ?? null;
+        [$methods, $channels] = self::cartPayment($store, $products);
+        $method = in_array($input['payment_method'] ?? null, $methods, true) ? $input['payment_method'] : null;
 
         $seller = $store->user;
         $origin = $seller->pickupAddress()?->region;
@@ -174,6 +199,7 @@ class StoreCheckout
             'rates' => $rates, 'shipping' => $shipping, 'shipping_cost' => $shippingCost, 'shipping_error' => $rates ? null : $shippingError,
             'coupon' => $coupon['coupon']?->only(['code', 'kind', 'method']), 'coupon_error' => $coupon['error'], 'discount' => $discount,
             'cod_fee' => $codFee, 'total' => max(0, $subtotal + $shippingCost - $discount + $codFee),
+            'payment_methods' => $methods, 'epayment_channels' => in_array('epayment', $methods, true) ? $channels : [],
         ];
     }
 
@@ -192,6 +218,7 @@ class StoreCheckout
             'region_id' => 'required|exists:regions,id',
             'courier' => 'nullable|string|max:40',
             'payment_method' => 'required|in:'.implode(',', self::paymentMethods($store)),
+            'payment_channel' => 'nullable|string|in:'.implode(',', self::CHANNELS),
             'notes' => 'nullable|string|max:500',
             'coupon_code' => 'nullable|string|max:40',
             'utm_source' => 'nullable|string|max:100',
@@ -224,6 +251,12 @@ class StoreCheckout
                     throw ValidationException::withMessages(['items' => $left > 0 ? "Stok {$p->name} tidak cukup (tersisa {$left})." : "Maaf, {$p->name} sedang habis."]);
                 }
             }
+            if (! in_array($data['payment_method'], $quote['payment_methods'], true)) {
+                throw ValidationException::withMessages(['payment_method' => $quote['payment_methods']
+                    ? 'Metode pembayaran ini tidak tersedia untuk produk di keranjang.'
+                    : 'Produk di keranjang tidak punya metode pembayaran yang sama. Pesan terpisah, ya.']);
+            }
+            $channel = $data['payment_method'] === 'epayment' && in_array($data['payment_channel'] ?? null, $quote['epayment_channels'], true) ? $data['payment_channel'] : null;
             if (! empty($data['coupon_code']) && $quote['coupon_error']) {
                 throw ValidationException::withMessages(['coupon_code' => $quote['coupon_error']]);
             }
@@ -235,7 +268,7 @@ class StoreCheckout
             $first = $quote['lines'][0];
             $single = count($quote['lines']) === 1;
             $order = new Order;
-            $order->forceFill(collect($data)->only(['customer_name', 'phone', 'email', 'address', 'payment_method', 'notes',
+            $order->forceFill(['payment_channel' => $channel] + collect($data)->only(['customer_name', 'phone', 'email', 'address', 'payment_method', 'notes',
                 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'])->all() + [
                     'user_id' => $store->user_id,
                     'store_id' => $store->id,

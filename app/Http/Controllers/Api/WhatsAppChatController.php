@@ -101,6 +101,7 @@ class WhatsAppChatController extends Controller
             ]);
             if ($msg->wasRecentlyCreated) {
                 \App\Support\CodConfirm::reply($i->user_id, (string) $m['from'], (string) $msg->text);
+                \App\Support\StorePasswordReset::whatsappReply($i->user_id, (string) $m['from'], (string) $msg->text);
                 Notifier::send($i->user_id, 'chat', 'Pesan WhatsApp baru',
                     mb_strimwidth(($msg->contact_name ?: '+'.$msg->wa_id).': '.$msg->text, 0, 120, '…'),
                     "/chat?channel=whatsapp&source={$pnid}&c={$msg->wa_id}");

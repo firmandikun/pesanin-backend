@@ -68,7 +68,19 @@ class PublicStoreController extends Controller
             throw ValidationException::withMessages(['phone' => 'Pesanan tidak dapat diproses.']);
         }
 
-        $order = StoreCheckout::place($store, $data, ['ip_address' => $request->ip()]);
+        // Signed-in buyer: the order goes to their history. Not signed in: an account can be made right here.
+        $buyer = \App\Support\StoreBuyer::resolve($request, $store);
+        $token = null;
+        if (! $buyer && $request->boolean('create_account')) {
+            $acc = $request->validate(['password' => 'required|string|min:6|max:100'], ['password.min' => 'Kata sandi minimal 6 karakter.']);
+            if (\App\Models\StoreCustomer::where('store_id', $store->id)->where('phone', WhatsApp::normalize($data['phone']))->exists()) {
+                throw ValidationException::withMessages(['phone' => 'Nomor ini sudah punya akun di toko ini. Masuk dulu supaya pesanan tersimpan di akunmu.']);
+            }
+            $buyer = \App\Support\StoreBuyer::register($store, ['name' => $data['customer_name'], 'phone' => $data['phone'], 'email' => $data['email'] ?? null, 'password' => $acc['password']]);
+            $token = \App\Support\StoreBuyer::issue($buyer);
+        }
+
+        $order = StoreCheckout::place($store, $data, ['ip_address' => $request->ip()] + ($buyer ? ['store_customer_id' => $buyer->id] : []));
 
         if ($order->payment_method === 'epayment') {
             $mt = Midtrans::platform();
@@ -77,7 +89,9 @@ class PublicStoreController extends Controller
                 abort(422, 'Metode E-Payment belum dikonfigurasi.');
             }
             try {
-                $snap = $mt->forOrder($order, null, rtrim(config('app.frontend_url'), '/')."/toko/{$store->slug}/checkout?order={$order->code}");
+                // The buyer's chosen channel (QRIS / VA) when there is one, else every channel the cart allows.
+                $channels = StoreCheckout::cartPayment($store, \App\Models\Product::whereIn('id', array_column($order->items ?? [], 'product_id'))->get())[1];
+                $snap = $mt->forOrder($order, $channels, rtrim(config('app.frontend_url'), '/')."/toko/{$store->slug}/checkout?order={$order->code}");
                 $order->forceFill(['payment_url' => $snap['redirect_url'], 'payment_ref' => $snap['token'], 'payment_via' => 'platform'])->save();
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::warning("Midtrans snap {$order->code}: {$e->getMessage()}");
@@ -95,7 +109,7 @@ class PublicStoreController extends Controller
         dispatch(fn () => \App\Support\Meta\ConversionsApi::purchase($order, $capi))->afterResponse();
         \App\Support\OrderQuota::warn($store->user);
 
-        return response()->json(self::successPayload($store, $order), 201);
+        return response()->json(self::successPayload($store, $order) + ($token ? ['buyer_token' => $token, 'buyer' => ['name' => $buyer->name, 'phone' => $buyer->phone]] : []), 201);
     }
 
     /** After the order: payment info, and where to chat (COD confirmation link, else the store WhatsApp). */

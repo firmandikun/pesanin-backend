@@ -54,6 +54,21 @@ Route::prefix('public')->middleware('throttle:60,1')->group(function () {
     // Toko Online: storefront, cart quote and cart checkout.
     Route::get('/stores/{slug}', [\App\Http\Controllers\Api\PublicStoreController::class, 'show']);
     Route::post('/stores/{slug}/quote', [\App\Http\Controllers\Api\PublicStoreController::class, 'quote']);
+    // Toko Online buyer accounts: sign up / in, order history, chat with the store.
+    Route::post('/stores/{slug}/account/register', [\App\Http\Controllers\Api\StoreAccountController::class, 'register'])->middleware('throttle:10,1');
+    Route::post('/stores/{slug}/account/login', [\App\Http\Controllers\Api\StoreAccountController::class, 'login'])->middleware('throttle:10,1');
+    Route::post('/stores/{slug}/account/logout', [\App\Http\Controllers\Api\StoreAccountController::class, 'logout']);
+    Route::get('/stores/{slug}/account', [\App\Http\Controllers\Api\StoreAccountController::class, 'me']);
+    Route::put('/stores/{slug}/account', [\App\Http\Controllers\Api\StoreAccountController::class, 'update']);
+    Route::get('/stores/{slug}/account/orders', [\App\Http\Controllers\Api\StoreAccountController::class, 'orders']);
+    Route::get('/stores/{slug}/account/messages', [\App\Http\Controllers\Api\StoreAccountController::class, 'messages']);
+    Route::post('/stores/{slug}/account/messages', [\App\Http\Controllers\Api\StoreAccountController::class, 'send'])->middleware('throttle:30,1');
+    Route::post('/stores/{slug}/account/messages/image', [\App\Http\Controllers\Api\StoreAccountController::class, 'sendImage'])->middleware('throttle:10,1');
+    Route::post('/stores/{slug}/account/forgot/options', [\App\Http\Controllers\Api\StoreAccountController::class, 'forgotOptions'])->middleware('throttle:10,1');
+    Route::post('/stores/{slug}/account/forgot', [\App\Http\Controllers\Api\StoreAccountController::class, 'forgot'])->middleware('throttle:5,1');
+    Route::post('/stores/{slug}/account/forgot/verify', [\App\Http\Controllers\Api\StoreAccountController::class, 'forgotVerify'])->middleware('throttle:10,1');
+    Route::post('/stores/{slug}/account/forgot/status', [\App\Http\Controllers\Api\StoreAccountController::class, 'forgotStatus'])->middleware('throttle:40,1');
+    Route::post('/stores/{slug}/account/forgot/reset', [\App\Http\Controllers\Api\StoreAccountController::class, 'forgotReset'])->middleware('throttle:10,1');
     Route::post('/stores/{slug}/checkout', [\App\Http\Controllers\Api\PublicStoreController::class, 'checkout'])->middleware('throttle:20,1');
     Route::get('/digital/{token}', [PublicCheckoutController::class, 'digital']);
     Route::get('/digital/{token}/file', [PublicCheckoutController::class, 'digitalFile']);
@@ -164,6 +179,9 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
     Route::get('/chat/shopee/{shop}/{conversation}', [\App\Http\Controllers\Api\ShopeeChatController::class, 'messages']);
     Route::post('/chat/shopee/{shop}', [\App\Http\Controllers\Api\ShopeeChatController::class, 'send'])->middleware('throttle:30,1');
     Route::post('/chat/shopee/{shop}/image', [\App\Http\Controllers\Api\ShopeeChatController::class, 'sendImage'])->middleware('throttle:20,1');
+    Route::get('/chat/store/{store}/{customer}', [\App\Http\Controllers\Api\StoreAccountController::class, 'inboxMessages'])->whereNumber(['store', 'customer']);
+    Route::post('/chat/store/{store}/image', [\App\Http\Controllers\Api\StoreAccountController::class, 'inboxImage'])->whereNumber('store')->middleware('throttle:20,1');
+    Route::post('/chat/store/{store}', [\App\Http\Controllers\Api\StoreAccountController::class, 'inboxSend'])->whereNumber('store')->middleware('throttle:30,1');
     Route::get('/chat/whatsapp/{phone}/{waId}', [\App\Http\Controllers\Api\WhatsAppChatController::class, 'messages']);
     Route::post('/chat/whatsapp/{phone}', [\App\Http\Controllers\Api\WhatsAppChatController::class, 'send'])->middleware('throttle:30,1');
     Route::get('/chat/{channel}/{page}/{conversation}', [\App\Http\Controllers\Api\MetaChatController::class, 'messages'])->whereIn('channel', ['facebook', 'instagram']);

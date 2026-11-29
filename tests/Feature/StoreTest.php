@@ -180,4 +180,21 @@ class StoreTest extends TestCase
             'customer_name' => 'Budi', 'phone' => '081234567890', 'address' => 'Jl. Melati'])->assertStatus(422)->assertJsonValidationErrors('payment_method');
         $this->assertSame(0, Order::count());
     }
+
+    public function test_cart_payment_follows_the_products(): void
+    {
+        $kabel = $this->product('Kabel', ['payment_methods' => ['cod', 'epayment'], 'form_settings' => ['payment' => ['epayment' => ['channels' => ['qris', 'bca_va']]]]]);
+        $topi = $this->product('Topi', ['payment_methods' => ['cod', 'bank_transfer']]);
+        $this->store();
+        $quote = fn ($items) => $this->postJson('/api/public/stores/toko-ani/quote', ['items' => $items, 'region_id' => $this->dest->id])->assertOk();
+
+        $quote([['product_id' => $kabel->id, 'qty' => 1]])->assertJsonPath('payment_methods', ['cod', 'epayment'])->assertJsonPath('epayment_channels', ['bca_va', 'qris']);
+        // Mixed cart: only what both products allow.
+        $quote([['product_id' => $kabel->id, 'qty' => 1], ['product_id' => $topi->id, 'qty' => 1]])->assertJsonPath('payment_methods', ['cod'])->assertJsonPath('epayment_channels', []);
+
+        $buyer = ['customer_name' => 'Budi', 'phone' => '081234567890', 'address' => 'Jl. Melati', 'region_id' => $this->dest->id];
+        $this->postJson('/api/public/stores/toko-ani/checkout', $buyer + ['items' => [['product_id' => $kabel->id, 'qty' => 1]], 'payment_method' => 'bank_transfer'])
+            ->assertStatus(422)->assertJsonFragment(['Metode pembayaran ini tidak tersedia untuk produk di keranjang.']);
+        $this->assertSame(0, Order::count());
+    }
 }
