@@ -148,13 +148,13 @@ class CodConfirm
             $o->loadMissing('product:id,name');
             if ($open) {
                 // Inside the 24-hour window: a normal message is free (no template needed).
-                self::text($o, $user, "Halo {$o->customer_name}, pesanan {$o->code} (".($o->product?->name ?? 'pesanan').') total Rp'.number_format((int) $o->total, 0, ',', '.')
+                self::text($o, $user, "Halo {$o->customer_name}, pesanan {$o->code} (".($o->items || $o->product ? $o->productLabel() : 'pesanan').') total Rp'.number_format((int) $o->total, 0, ',', '.')
                     ." dibayar saat paket tiba (COD).\n\nBalas *YA* untuk kami kirim, atau *BATAL* jika tidak jadi.", '[Konfirmasi COD]');
                 $o->forceFill(['cod_confirm_status' => 'waiting', 'cod_confirm_sent_at' => now()])->save();
 
                 return true;
             }
-            $params = array_slice([$o->customer_name ?: 'Kak', $o->code, $o->product?->name ?? 'pesanan', 'Rp'.number_format((int) $o->total, 0, ',', '.')],
+            $params = array_slice([$o->customer_name ?: 'Kak', $o->code, ($o->items || $o->product ? $o->productLabel() : 'pesanan'), 'Rp'.number_format((int) $o->total, 0, ',', '.')],
                 0, (int) ($s['template']['variables'] ?? 2));
             $res = $wa->sendTemplate($to, $s['template']['name'], $s['template']['language'] ?? 'id', $params);
             if ($mid = $res['messages'][0]['id'] ?? null) {

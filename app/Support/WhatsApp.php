@@ -37,7 +37,7 @@ class WhatsApp
             'address' => $order->address,
             'city' => $order->city,
             'district' => $order->district,
-            'product_name' => $order->product?->name,
+            'product_name' => $order->items || $order->product ? $order->productLabel() : null,
             'product_variation' => $order->variant ? "({$order->variant})" : '',
             'product_price' => $rp($order->unit_price),
             'order_quantity' => $order->quantity,

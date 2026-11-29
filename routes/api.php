@@ -50,6 +50,11 @@ Route::prefix('public')->middleware('throttle:60,1')->group(function () {
     Route::post('/products/{slug}/abandoned', [PublicCheckoutController::class, 'abandoned']);
     Route::post('/products/{slug}/checkout', [PublicCheckoutController::class, 'checkout']);
     Route::get('/orders/{code}/payment', [PublicCheckoutController::class, 'paymentStatus']);
+    Route::get('/sites/{slug}', [\App\Http\Controllers\Api\CompanySiteController::class, 'publicShow']);
+    // Toko Online: storefront, cart quote and cart checkout.
+    Route::get('/stores/{slug}', [\App\Http\Controllers\Api\PublicStoreController::class, 'show']);
+    Route::post('/stores/{slug}/quote', [\App\Http\Controllers\Api\PublicStoreController::class, 'quote']);
+    Route::post('/stores/{slug}/checkout', [\App\Http\Controllers\Api\PublicStoreController::class, 'checkout'])->middleware('throttle:20,1');
     Route::get('/digital/{token}', [PublicCheckoutController::class, 'digital']);
     Route::get('/digital/{token}/file', [PublicCheckoutController::class, 'digitalFile']);
     Route::get('/tutorials', [\App\Http\Controllers\Api\ContentController::class, 'tutorials']);
@@ -331,6 +336,15 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
     Route::post('/uploads/digital', [ProductController::class, 'uploadDigital']);
     Route::post('/products/{product}/duplicate', [ProductController::class, 'duplicate']);
     Route::apiResource('products', ProductController::class);
+
+    Route::get('/company-site', [\App\Http\Controllers\Api\CompanySiteController::class, 'show']);
+    Route::post('/company-site', [\App\Http\Controllers\Api\CompanySiteController::class, 'store']);
+    Route::put('/company-site', [\App\Http\Controllers\Api\CompanySiteController::class, 'update']);
+    Route::post('/company-site/template', [\App\Http\Controllers\Api\CompanySiteController::class, 'template']);
+    Route::get('/store', [\App\Http\Controllers\Api\StoreController::class, 'show']);
+    Route::post('/store', [\App\Http\Controllers\Api\StoreController::class, 'store']);
+    Route::put('/store', [\App\Http\Controllers\Api\StoreController::class, 'update']);
+    Route::post('/store/template', [\App\Http\Controllers\Api\StoreController::class, 'template']);
 
     Route::post('/landing-pages/ai', [LandingPageController::class, 'generateAi'])->middleware('throttle:10,1');
     Route::get('/landing-pages/ai/{job}', [LandingPageController::class, 'generateAiStatus']);

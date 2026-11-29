@@ -255,7 +255,7 @@ class OrderController extends Controller
             $out = fopen('php://output', 'w');
             fputcsv($out, $cols);
             foreach ($orders as $o) {
-                fputcsv($out, array_map(fn ($c) => $c === 'product' ? $o->product?->name : (string) $o->{$c}, $cols));
+                fputcsv($out, array_map(fn ($c) => $c === 'product' ? $o->productLabel() : (string) $o->{$c}, $cols));
             }
             fclose($out);
         }, 'orders-'.now()->format('Ymd-His').'.csv', ['Content-Type' => 'text/csv']);

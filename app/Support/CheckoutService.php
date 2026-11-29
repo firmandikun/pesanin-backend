@@ -317,15 +317,21 @@ class CheckoutService
     public static function voidUnpaid(Order $order, string $reason): void
     {
         DB::transaction(function () use ($order, $reason) {
-            $product = Product::lockForUpdate()->find($order->product_id);
-            if ($product?->track_stock) {
-                self::decrementStock($product, $order->variant, -(int) $order->quantity);
+            // Toko Online cart: every line goes back; a checkout-page order has its one product.
+            $lines = $order->items && $order->store_id
+                ? $order->items
+                : [['product_id' => $order->product_id, 'variant' => $order->variant, 'qty' => (int) $order->quantity]];
+            foreach ($lines as $l) {
+                $product = Product::lockForUpdate()->find($l['product_id'] ?? 0);
+                if ($product?->track_stock) {
+                    self::decrementStock($product, $l['variant'] ?? null, -(int) ($l['qty'] ?? 1));
+                }
             }
             $order->forceFill(['status' => 'cancelled', 'notes' => trim(($order->notes ? $order->notes."\n" : '')."[Otomatis] {$reason}.")])->save();
         });
     }
 
-    private static function decrementStock(Product $product, ?string $variant, int $qty): void
+    public static function decrementStock(Product $product, ?string $variant, int $qty): void
     {
         $variants = $product->variants ?? [];
         foreach ($variants as &$v) {

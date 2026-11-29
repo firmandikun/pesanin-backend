@@ -95,6 +95,41 @@ class Order extends Model
         return $this->belongsTo(MarketplaceShop::class);
     }
 
+    /** Toko Online the order was placed in (cart order: every product is in `items`). */
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class);
+    }
+
+    /**
+     * What is in the parcel: the stored lines (Shopee / Toko Online cart), else the one product of a checkout page.
+     *
+     * @return array<int, array{product_id: ?int, name: string, variant: ?string, sku: ?string, qty: int, price: int, image: ?string}>
+     */
+    public function lines(): array
+    {
+        if ($this->items) {
+            return array_map(fn ($i) => [
+                'product_id' => $i['product_id'] ?? null, 'name' => (string) ($i['name'] ?? 'Produk'), 'variant' => ($i['variant'] ?? null) ?: null,
+                'sku' => ($i['sku'] ?? null) ?: null, 'qty' => max(1, (int) ($i['qty'] ?? 1)), 'price' => (int) ($i['price'] ?? 0), 'image' => $i['image'] ?? null,
+            ], $this->items);
+        }
+
+        return [['product_id' => $this->product_id, 'name' => (string) ($this->product?->name ?? 'Produk'), 'variant' => $this->variant ?: null,
+            'sku' => $this->product?->sku, 'qty' => max(1, (int) ($this->quantity ?: 1)), 'price' => (int) $this->unit_price, 'image' => $this->product?->images[0] ?? null]];
+    }
+
+    /** Short product text for messages and labels: "Kaos" or "Kaos (L) x2, Topi x1" for a cart. */
+    public function productLabel(): string
+    {
+        $lines = $this->lines();
+        if (count($lines) === 1 && ! $this->items) {
+            return $lines[0]['name'];
+        }
+
+        return collect($lines)->map(fn ($l) => $l['name'].($l['variant'] ? " ({$l['variant']})" : '').' x'.$l['qty'])->implode(', ');
+    }
+
     public function scopeActive(Builder $q): Builder
     {
         return $q->where('is_abandoned', false)->whereNull('archived_at');

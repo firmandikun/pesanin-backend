@@ -111,7 +111,7 @@ class FollowUp
             $o->setRelation('user', $user);
             $out[] = [
                 'id' => $o->id, 'code' => $o->code, 'customer_name' => $o->customer_name, 'phone' => $o->phone,
-                'product' => $o->product?->name, 'total' => (int) $o->total, 'status' => $o->status, 'payment_status' => $o->payment_status,
+                'product' => $o->product ? $o->productLabel() : null, 'total' => (int) $o->total, 'status' => $o->status, 'payment_status' => $o->payment_status,
                 'is_abandoned' => (bool) $o->is_abandoned, 'followup_count' => (int) $o->followup_count, 'created_at' => $o->created_at,
                 'event' => $t->event, 'template' => $t->name, 'message' => WhatsApp::fill($t->message, $o),
                 'free_api' => self::openWindow($user, $o->phone) !== null,

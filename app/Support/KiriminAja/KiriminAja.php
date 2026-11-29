@@ -487,15 +487,22 @@ class KiriminAja
                 'insurance_amount' => $amt['insurance'],
                 'cod' => $amt['cod'],
                 'package_type_id' => 7,
-                'item_name' => mb_substr((string) ($order->product?->name ?? 'Produk'), 0, 100),
+                'item_name' => mb_substr($order->productLabel(), 0, 100),
                 'drop' => $dropoff,
                 'note' => $order->notes ? mb_substr((string) $order->notes, 0, 200) : null,
-                'items' => [[
-                    'name' => (string) ($order->product?->name ?? 'Produk'),
-                    'price' => (int) $order->unit_price,
-                    'qty' => $qty, 'weight' => $unitWeight, 'width' => $width, 'length' => $length, 'height' => $height,
-                    'metadata' => ['sku' => (string) ($order->product?->sku ?? ''), 'variant_label' => (string) ($order->variant ?? '')],
-                ]],
+                'items' => $order->items && $order->store_id
+                    // Toko Online cart: one entry per line, weight shared out by quantity.
+                    ? array_map(fn ($l) => [
+                        'name' => $l['name'], 'price' => $l['price'], 'qty' => $l['qty'],
+                        'weight' => max(1, intdiv($weight, max(1, $qty))), 'width' => $width, 'length' => $length, 'height' => $height,
+                        'metadata' => ['sku' => (string) ($l['sku'] ?? ''), 'variant_label' => (string) ($l['variant'] ?? '')],
+                    ], $order->lines())
+                    : [[
+                        'name' => (string) ($order->product?->name ?? 'Produk'),
+                        'price' => (int) $order->unit_price,
+                        'qty' => $qty, 'weight' => $unitWeight, 'width' => $width, 'length' => $length, 'height' => $height,
+                        'metadata' => ['sku' => (string) ($order->product?->sku ?? ''), 'variant_label' => (string) ($order->variant ?? '')],
+                    ]],
             ]],
         ], fn ($v) => $v !== null);
         $payload['packages'][0] = array_filter($payload['packages'][0], fn ($v) => $v !== null);

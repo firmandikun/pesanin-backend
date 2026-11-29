@@ -157,12 +157,14 @@ class SidebarConfig
         [
             'key' => 'promotions',
             'label' => 'Promosi',
-            'description' => 'Landing Page, kupon diskon, afiliasi, dan follow up',
+            'description' => 'Toko Online, Landing Page, kupon diskon, afiliasi, dan follow up',
             'icon' => 'Gift',
             'locked' => false,
             'default_visible' => true,
             'children' => [
+                ['label' => 'Toko Online', 'href' => '/store'],
                 ['label' => 'Landing Page', 'href' => '/landing-pages'],
+                ['label' => 'Web Company', 'href' => '/landing-pages/company'],
                 ['label' => 'Laporan Landing Page', 'href' => '/landing-pages/reports'],
                 ['label' => 'Kupon', 'href' => '/others/coupons'],
                 ['label' => 'Afiliasi', 'href' => '/affiliate'],

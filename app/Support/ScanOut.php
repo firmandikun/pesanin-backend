@@ -212,7 +212,7 @@ class ScanOut
 
     private static function orderFields(User $user, Order $o): array
     {
-        $items = $o->channel === 'shopee' && $o->items
+        $items = $o->items
             ? collect($o->items)->map(fn ($i) => trim(($i['name'] ?? 'Produk').(! empty($i['variant']) ? " ({$i['variant']})" : '')).' x'.($i['qty'] ?? 1))->implode(', ')
             : ($o->product?->name ? "{$o->product->name}".($o->variant ? " ({$o->variant})" : '')." x{$o->quantity}" : null);
 

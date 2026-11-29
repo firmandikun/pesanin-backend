@@ -41,7 +41,7 @@ class Member
             '#^GET (purchases|suppliers)(/|$)#', '#^POST purchases/\d+/receive$#',
         ],
         'advertiser' => [
-            '#^\w+ (reports|research|landing-pages|landing-reports|product-reports|rotator-stats|affiliate-stats)(/|$)#',
+            '#^\w+ (reports|research|store|company-site|landing-pages|landing-reports|product-reports|rotator-stats|affiliate-stats)(/|$)#',
             '#^(GET meta-ads(/report)?|PUT meta-ads/accounts|POST meta-ads/sync)$#', '#^GET marketplace/(ads|shops)$#', '#^\w+ marketplace/ads/ai$#', '#^\w+ marketplace/promotions(/|$)#', '#^GET marketplace/listings$#',
             '#^\w+ r/(pixels|ad-spends|rotators|affiliates|coupons)(/|$)#', '#^GET (products|orders)(/|$)#',
             '#^\w+ (broadcasts|whatsapp/templates)(/|$)#', '#^GET (customers|chat-labels)(/|$)#',

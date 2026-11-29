@@ -67,8 +67,13 @@ class Analytics
             $revenue = max(0, (int) $o->total - (int) $o->shipping_cost - (int) $o->cod_fee);
             $fees = 0;
             $final = true;
-            $cogs = ($costs[$o->product_id] ?? 0) * $o->quantity;
-            $missingCost = ! isset($costs[$o->product_id]);
+            if ($o->store_id && $o->items) {
+                $cogs = collect($o->items)->sum(fn ($i) => ($costs[$i['product_id'] ?? 0] ?? 0) * ($i['qty'] ?? 1));
+                $missingCost = collect($o->items)->contains(fn ($i) => ! isset($costs[$i['product_id'] ?? 0]));
+            } else {
+                $cogs = ($costs[$o->product_id] ?? 0) * $o->quantity;
+                $missingCost = ! isset($costs[$o->product_id]);
+            }
         }
 
         return ['gmv' => (int) $o->total, 'revenue' => $revenue, 'fees' => $fees, 'cogs' => $cogs, 'fee_final' => $final, 'missing_cost' => $missingCost];
@@ -92,7 +97,7 @@ class Analytics
         $products = [];
         foreach ($rows as $r) {
             $o = $r['order'];
-            $lines = $o->channel === 'shopee'
+            $lines = $o->channel === 'shopee' || ($o->store_id && $o->items)
                 ? collect($o->items ?? [])->map(fn ($i) => [($i['product_id'] ?? null) ? 'p'.$i['product_id'] : 'n'.$i['name'], $i['name'], $i['qty'], $i['qty'] * $i['price'], (self::itemCost($o, $i, $costs) ?? 0) * $i['qty']])
                 : collect([['p'.$o->product_id, $o->product?->name ?? 'Produk dihapus', $o->quantity, $r['revenue'], $r['cogs']]]);
             $lineTotal = max(1, $lines->sum(fn ($l) => $l[3]));
@@ -563,8 +568,8 @@ class Analytics
     /** HPP of one Shopee line: the listing's own HPP first, else the linked Pesanin product's. Null when unknown. */
     private static function itemCost(Order $o, array $i, array $costs): ?int
     {
-        return self::$listingCosts[$o->marketplace_shop_id.':'.$i['item_id'].':'.($i['model_id'] ?? 0)]
-            ?? self::$listingCosts[$o->marketplace_shop_id.':'.$i['item_id'].':0']
+        return self::$listingCosts[$o->marketplace_shop_id.':'.($i['item_id'] ?? 0).':'.($i['model_id'] ?? 0)]
+            ?? self::$listingCosts[$o->marketplace_shop_id.':'.($i['item_id'] ?? 0).':0']
             ?? $costs[$i['product_id'] ?? 0] ?? null;
     }
 

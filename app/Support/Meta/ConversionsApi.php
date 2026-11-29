@@ -57,8 +57,9 @@ class ConversionsApi
                 'value' => (float) $order->total,
                 'order_id' => $order->code,
                 'content_type' => 'product',
-                'content_ids' => $order->product_id ? [(string) $order->product_id] : null,
-                'contents' => $order->product_id ? [['id' => (string) $order->product_id, 'quantity' => (int) $order->quantity, 'item_price' => (float) $order->unit_price]] : null,
+                'content_ids' => $order->product_id ? collect($order->lines())->pluck('product_id')->filter()->unique()->map(fn ($id) => (string) $id)->values()->all() : null,
+                'contents' => $order->product_id ? collect($order->lines())->filter(fn ($l) => $l['product_id'])
+                    ->map(fn ($l) => ['id' => (string) $l['product_id'], 'quantity' => $l['qty'], 'item_price' => (float) $l['price']])->values()->all() : null,
                 'num_items' => (int) $order->quantity,
             ], fn ($v) => $v !== null),
         ];

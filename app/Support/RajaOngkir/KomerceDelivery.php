@@ -105,7 +105,7 @@ class KomerceDelivery
             'insurance_value' => 0,
             'notes' => mb_substr((string) $order->notes, 0, 200),
             'order_details' => [[
-                'product_name' => (string) ($order->product?->name ?? 'Produk'),
+                'product_name' => mb_substr($order->productLabel(), 0, 200),
                 'product_variant_name' => (string) ($order->variant ?? ''),
                 'product_price' => (int) $order->unit_price,
                 'product_weight' => $weight,

@@ -241,12 +241,23 @@ class ShopeePromotions
 
             case 'addon':
                 $id = $this->call($shop, 'POST', 'add_on_deal/add_add_on_deal', ['add_on_deal_name' => $d['name'], 'start_time' => $d['start_time'], 'end_time' => $d['end_time'],
-                    'promotion_type' => 0, 'promotion_purchase_limit' => (int) ($d['purchase_limit'] ?? 1)])['add_on_deal_id'];
-                $collect($this->call($shop, 'POST', 'add_on_deal/add_add_on_deal_main_item', ['add_on_deal_id' => (int) $id,
-                    'main_item_list' => collect($d['main_items'] ?? [])->map(fn ($i) => ['item_id' => (int) $i['item_id'], 'status' => 1])->values()->all()]), 'failed_list');
-                $collect($this->call($shop, 'POST', 'add_on_deal/add_add_on_deal_sub_item', ['add_on_deal_id' => (int) $id,
-                    'sub_item_list' => $items->flatMap(fn ($i) => collect($i['models'])->map(fn ($m) => ['item_id' => (int) $i['item_id'], 'model_id' => (int) $m['model_id'],
-                        'status' => 1, 'sub_item_input_price' => (float) $m['price'], 'sub_item_limit' => (int) ($i['purchase_limit'] ?? 1)]))->values()->all()]), 'failed_list');
+                    'promotion_type' => 0, 'promotion_purchase_limit' => max(1, (int) ($d['purchase_limit'] ?? 1))])['add_on_deal_id'];
+                // The deal exists from here on: if attaching products fails, remove it so no empty Kombo Hemat is left in Shopee.
+                try {
+                    $collect($this->call($shop, 'POST', 'add_on_deal/add_add_on_deal_main_item', ['add_on_deal_id' => (int) $id,
+                        'main_item_list' => collect($d['main_items'] ?? [])->map(fn ($i) => ['item_id' => (int) $i['item_id'], 'status' => 1])->values()->all()]), 'failed_list');
+                    // sub_item_limit is optional and must be ≥ 1: an empty "Batas/pembeli" (no limit) leaves it out instead of sending 0.
+                    $collect($this->call($shop, 'POST', 'add_on_deal/add_add_on_deal_sub_item', ['add_on_deal_id' => (int) $id,
+                        'sub_item_list' => $items->flatMap(fn ($i) => collect($i['models'])->map(fn ($m) => ['item_id' => (int) $i['item_id'], 'model_id' => (int) $m['model_id'],
+                            'status' => 1, 'sub_item_input_price' => (float) $m['price']] + ((int) ($i['purchase_limit'] ?? 0) > 0 ? ['sub_item_limit' => (int) $i['purchase_limit']] : [])))->values()->all()]), 'failed_list');
+                } catch (ShopeeException $e) {
+                    try {
+                        $this->call($shop, 'POST', 'add_on_deal/delete_add_on_deal', ['add_on_deal_id' => (int) $id]);
+                    } catch (ShopeeException) {
+                        // left for the seller to remove in Seller Centre
+                    }
+                    throw $e;
+                }
                 break;
 
             case 'flash':

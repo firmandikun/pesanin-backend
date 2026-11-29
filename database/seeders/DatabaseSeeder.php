@@ -71,7 +71,7 @@ class DatabaseSeeder extends Seeder
         $toner = $user->products()->updateOrCreate(['slug' => 'toner-lemon'], [
             'name' => 'Toner Lemon 60ml', 'category' => 'Kecantikan', 'price' => 129900, 'sale_price' => 49900,
             'cost_price' => 15000, 'sku' => 'TNR001', 'track_stock' => true, 'stock' => 500, 'weight' => 100,
-            'description' => 'Toner wajah dengan ekstrak lemon untuk kulit cerah dan segar.',
+            'description' => 'Toner wajah dengan ekstrak lemon untuk kulit cerah dan segar.', 'images' => [asset('store-templates/products/toner-lemon.jpg')],
             'features' => ['BPOM & Halal', 'Cocok untuk semua jenis kulit', 'Hasil terlihat dalam 7 hari'],
             'wholesale_prices' => [['min_qty' => 3, 'price' => 45000]],
             'payment_methods' => ['bank_transfer', 'cod'],
@@ -80,7 +80,7 @@ class DatabaseSeeder extends Seeder
         ]);
         $serum = $user->products()->updateOrCreate(['slug' => 'eyelash-serum'], [
             'name' => 'Eyelash Serum 10ml', 'category' => 'Kecantikan', 'price' => 159900, 'sale_price' => 129900,
-            'weight' => 50, 'description' => 'Serum penumbuh bulu mata dalam 14 hari.',
+            'weight' => 50, 'description' => 'Serum penumbuh bulu mata dalam 14 hari.', 'images' => [asset('store-templates/products/eyelash-serum.jpg')],
             'features' => ['Hasil terlihat 14 hari', 'Aman untuk mata sensitif'],
             'variant_options' => [['type' => 'Paket', 'values' => ['Single', 'Paket Duo']]],
             'variants' => [['name' => 'Single', 'price' => 129900], ['name' => 'Paket Duo', 'price' => 239900]],
@@ -88,7 +88,7 @@ class DatabaseSeeder extends Seeder
         ]);
         $ebook = $user->products()->updateOrCreate(['slug' => 'ebook-jualan-online'], [
             'name' => 'E-book Jago Jualan Online', 'type' => 'digital', 'category' => 'Buku', 'price' => 99000, 'sale_price' => 49000,
-            'description' => 'Panduan lengkap jualan online untuk pemula.', 'payment_methods' => ['bank_transfer', 'epayment'],
+            'description' => 'Panduan lengkap jualan online untuk pemula.', 'images' => [asset('store-templates/products/ebook.jpg')], 'payment_methods' => ['bank_transfer', 'epayment'],
         ]);
 
         $toner->update(['bump' => ['enabled' => true, 'items' => [['product_id' => $serum->id, 'price' => 99000, 'description' => 'Lengkapi perawatanmu, hemat Rp30.900']]]]);
