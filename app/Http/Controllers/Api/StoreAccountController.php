@@ -99,9 +99,10 @@ class StoreAccountController extends Controller
     public function send(Request $request, string $slug)
     {
         [$store, $c] = $this->buyer($request, $slug);
-        $data = $request->validate(['text' => 'required|string|max:2000']);
+        $data = $request->validate(['text' => 'required|string|max:2000', 'product' => 'nullable|string|max:191', 'variant' => 'nullable|string|max:120']);
+        $product = StoreBuyer::productSnapshot($store, $data['product'] ?? null, $data['variant'] ?? null);
 
-        return response()->json(['message' => StoreBuyer::message(StoreBuyer::incoming($store, $c, trim($data['text'])), true)], 201);
+        return response()->json(['message' => StoreBuyer::message(StoreBuyer::incoming($store, $c, trim($data['text']), null, $product), true)], 201);
     }
 
     /** Buyer sends a photo (product question, proof of transfer, damaged parcel…). */

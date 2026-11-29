@@ -115,6 +115,16 @@ class StoreAccountTest extends TestCase
         $msgs = $this->withHeaders($h)->getJson('/api/public/stores/toko-ani/account/messages')->assertOk()->json('messages');
         $this->assertSame([['Kak, ready ukuran L?', true], ['Ready kak!', false]], array_map(fn ($m) => [$m['text'], $m['from_me']], $msgs));
 
+        // Asked from a product page: the message carries that product, shown to the seller as a card.
+        $kaos = Product::sole();
+        $kaos->forceFill(['variants' => [['name' => 'L', 'price' => 55000]]])->save();
+        $this->withHeaders($h)->postJson('/api/public/stores/toko-ani/account/messages', ['text' => 'Ukuran L masih ada?', 'product' => 'kaos', 'variant' => 'L'])
+            ->assertCreated()->assertJsonPath('message.product.name', 'Kaos')->assertJsonPath('message.product.variant', 'L')->assertJsonPath('message.product.price', 55000);
+        $this->withHeaders($h)->postJson('/api/public/stores/toko-ani/account/messages', ['text' => 'x', 'product' => 'punya-toko-lain'])->assertCreated()->assertJsonPath('message.product', null);
+        Sanctum::actingAs($this->seller);
+        $last = collect($this->getJson("/api/chat/store/{$conv['source_id']}/{$conv['id']}")->json('messages'))->firstWhere('text', 'Ukuran L masih ada?');
+        $this->assertStringEndsWith('/toko/toko-ani/p/kaos', $last['product']['url']);
+
         // Another seller can't read this store's chats.
         Sanctum::actingAs(User::factory()->create());
         $this->getJson("/api/chat/store/{$conv['source_id']}/{$conv['id']}")->assertNotFound();

@@ -12,7 +12,7 @@ class StoreMessage extends Model
 
     protected function casts(): array
     {
-        return ['read' => 'boolean'];
+        return ['read' => 'boolean', 'product' => 'array'];
     }
 
     public function customer(): BelongsTo

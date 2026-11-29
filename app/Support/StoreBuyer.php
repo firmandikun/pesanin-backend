@@ -21,6 +21,9 @@ class StoreBuyer
 
     public const TTL_DAYS = 90;
 
+    /** @var array<int, string> store id => slug, for product links in messages */
+    private static array $slugs = [];
+
     public static function issue(StoreCustomer $c): string
     {
         $plain = Str::random(48);
@@ -74,11 +77,27 @@ class StoreBuyer
     }
 
     /** A buyer's message to the store: saved for the inbox; the seller gets one notification per burst. */
-    public static function incoming(Store $store, StoreCustomer $c, string $text, ?string $image = null): StoreMessage
+    /** Snapshot of a store product a buyer asks about (kept as it was, even if the product changes later). */
+    public static function productSnapshot(Store $store, ?string $slug, ?string $variant = null): ?array
+    {
+        if (! $slug) {
+            return null;
+        }
+        $p = \App\Models\Product::where('user_id', $store->user_id)->where('slug', $slug)->where('status', 'active')->first();
+        if (! $p) {
+            return null;
+        }
+        $v = collect($p->variants ?? [])->firstWhere('name', $variant);
+
+        return ['id' => $p->id, 'slug' => $p->slug, 'name' => $p->name, 'variant' => $v ? $v['name'] : null,
+            'price' => $p->unitPrice($v ? $v['name'] : null, 1), 'image' => ($v['image'] ?? null) ?: ($p->images[0] ?? null)];
+    }
+
+    public static function incoming(Store $store, StoreCustomer $c, string $text, ?string $image = null, ?array $product = null): StoreMessage
     {
         $quiet = ! StoreMessage::where('store_customer_id', $c->id)->where('direction', 'in')->where('created_at', '>', now()->subMinutes(10))->exists();
         $m = StoreMessage::create(['user_id' => $store->user_id, 'store_id' => $store->id, 'store_customer_id' => $c->id, 'direction' => 'in',
-            'text' => $text !== '' ? $text : null, 'image' => $image]);
+            'text' => $text !== '' ? $text : null, 'image' => $image, 'product' => $product]);
         if ($quiet) {
             Notifier::send($store->user_id, 'chat', "Chat baru dari {$c->name} (Toko Online)", $text !== '' ? Str::limit($text, 120) : '[Gambar]', '/chat?channel=store');
         }
@@ -104,7 +123,7 @@ class StoreBuyer
                 'channel' => 'store', 'source_id' => $store->id, 'source_name' => $store->name,
                 'id' => (string) $cid, 'to_id' => (string) $cid, 'name' => $b?->name ?? 'Pembeli', 'avatar' => null,
                 'unread' => $msgs->where('direction', 'in')->where('read', false)->count(), 'pinned' => false,
-                'last_text' => $last->text ? Str::limit($last->text, 120) : '[Gambar]', 'last_from_me' => $last->direction === 'out', 'last_message_id' => (string) $last->id,
+                'last_text' => $last->text ? Str::limit($last->text, 120) : ($last->product ? '[Produk] '.$last->product['name'] : '[Gambar]'), 'last_from_me' => $last->direction === 'out', 'last_message_id' => (string) $last->id,
                 'at' => $last->created_at?->toIso8601String(), 'phone' => $b?->phone,
             ];
         })->values()->all();
@@ -114,7 +133,8 @@ class StoreBuyer
     {
         return [
             'id' => (string) $m->id, 'from_me' => $buyerSide ? $m->direction === 'in' : $m->direction === 'out', 'type' => $m->image ? 'image' : 'text',
-            'text' => (string) $m->text, 'image' => $m->image ? asset('storage/'.$m->image) : null, 'at' => $m->created_at?->toIso8601String(), 'read' => $m->read, 'author' => $buyerSide ? null : $m->author,
+            'text' => (string) $m->text, 'image' => $m->image ? asset('storage/'.$m->image) : null,
+            'product' => $m->product ? $m->product + ['url' => rtrim(config('app.frontend_url'), '/').'/toko/'.(self::$slugs[$m->store_id] ??= (string) Store::whereKey($m->store_id)->value('slug')).'/p/'.$m->product['slug']] : null, 'at' => $m->created_at?->toIso8601String(), 'read' => $m->read, 'author' => $buyerSide ? null : $m->author,
         ];
     }
 }
