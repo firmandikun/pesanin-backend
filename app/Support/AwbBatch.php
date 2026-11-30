@@ -57,15 +57,30 @@ class AwbBatch
     {
         $sync = new ShopeeSync;
         $api = new ShopeeClient;
+        $specs = [];
+        $meta = [];
         foreach ($orders->groupBy('marketplace_shop_id') as $group) {
             foreach ($group->chunk(self::CHUNK) as $chunk) {
-                try {
-                    foreach ($api->orderDetail($chunk->first()->marketplaceShop, $chunk->pluck('external_order_sn')->all()) as $d) {
-                        $sync->upsertOrder($chunk->first()->marketplaceShop, $d);
-                    }
-                } catch (ShopeeException) {
-                    // Shopee unreachable: decide on the stored status.
-                }
+                $shop = $chunk->first()->marketplaceShop;
+                $key = count($specs);
+                $specs[] = [
+                    'key' => $key, 'shop' => $shop, 'method' => 'GET',
+                    'path' => '/api/v2/order/get_order_detail',
+                    'data' => [
+                        'order_sn_list' => implode(',', $chunk->pluck('external_order_sn')->all()),
+                        'request_order_status_pending' => 'true',
+                        'response_optional_fields' => 'buyer_user_id,pending_terms,buyer_username,recipient_address,item_list,total_amount,shipping_carrier,checkout_shipping_carrier,payment_method,estimated_shipping_fee,actual_shipping_fee,pay_time,package_list,cod,cancel_reason,buyer_cancel_reason,fulfillment_flag',
+                    ],
+                ];
+                $meta[$key] = $shop;
+            }
+        }
+        foreach ($api->poolRequests($specs) as $key => $res) {
+            if (! $res['ok']) {
+                continue;
+            }
+            foreach ($res['data']['response']['order_list'] ?? [] as $d) {
+                $sync->upsertOrder($meta[$key], $d);
             }
         }
         $fresh = Order::whereIn('id', $orders->pluck('id'))->with('marketplaceShop')->orderBy('id')->get();
@@ -81,7 +96,7 @@ class AwbBatch
     public static function download(string $dir, Collection $orders, Collection $bookings, ?callable $progress = null): array
     {
         ShopeeSync::withListingSkus($orders);
-        $awb = new ShopeeAwb;
+        $api = new ShopeeClient;
         $chunks = [];
         foreach ($orders->groupBy(fn ($o) => $o->marketplace_shop_id.'|'.$o->courier) as $group) {
             foreach ($group->chunk(self::CHUNK) as $c) {
@@ -95,38 +110,103 @@ class AwbBatch
         }
         $failed = [];
         $label = fn ($c) => $c['list']->pluck($c['kind'] === 'order' ? 'external_order_sn' : 'booking_sn')->implode(', ');
-        // 1. Ask Shopee to build every document.
+
+        // 1. Ask Shopee to build every document concurrently.
+        $createSpecs = [];
         foreach ($chunks as $i => $c) {
-            try {
-                $c['kind'] === 'order' ? $awb->startOrders($c['list']->first()->marketplaceShop, $c['list']) : $awb->startBookings($c['list']->first()->marketplaceShop, $c['list']);
-            } catch (ShopeeException $e) {
-                $failed[] = $label($c).' ('.$e->getMessage().')';
+            $isOrder = $c['kind'] === 'order';
+            $snCol = $isOrder ? 'external_order_sn' : 'booking_sn';
+            $map = $c['list']->pluck('tracking_number', $snCol)->all();
+            $createSpecs[] = [
+                'key' => $i, 'shop' => $c['list']->first()->marketplaceShop, 'method' => 'POST',
+                'path' => $isOrder ? '/api/v2/logistics/create_shipping_document' : '/api/v2/logistics/create_booking_shipping_document',
+                'data' => $isOrder
+                    ? ['order_list' => array_map(fn ($sn) => array_filter(['order_sn' => (string) $sn, 'tracking_number' => $map[$sn], 'shipping_document_type' => 'THERMAL_AIR_WAYBILL']), array_keys($map))]
+                    : ['booking_list' => array_map(fn ($sn) => array_filter(['booking_sn' => (string) $sn, 'tracking_number' => $map[$sn], 'shipping_document_type' => 'THERMAL_AIR_WAYBILL']), array_keys($map))],
+            ];
+        }
+        foreach ($api->poolRequests($createSpecs) as $i => $res) {
+            if (! $res['ok']) {
+                $failed[] = $label($chunks[$i]).' ('.$res['error']->getMessage().')';
                 unset($chunks[$i]);
             }
         }
-        // 2. Download them (most are ready by now).
+
+        // 2. Poll all pending chunks concurrently and download ready chunks in parallel batches.
         $parts = [];
         $doneOrders = [];
         $doneBookings = [];
         $done = 0;
-        foreach ($chunks as $c) {
-            try {
-                $shop = $c['list']->first()->marketplaceShop;
-                $path = "{$dir}/p".count($parts).'.pdf';
-                file_put_contents($path, $c['kind'] === 'order' ? $awb->finishOrders($shop, $c['list']) : $awb->finishBookings($shop, $c['list']));
-                $parts[] = ['pdf' => $path, 'orders' => $c['list']->map(fn ($x) => [
-                    'sns' => array_values(array_filter($c['kind'] === 'order' ? [$x->external_order_sn, $x->tracking_number] : [$x->booking_sn, $x->order_sn, $x->tracking_number])),
-                    'rows' => self::rows($x->items),
-                ])->values()->all()];
-                $c['kind'] === 'order' ? array_push($doneOrders, ...$c['list']->pluck('id')->all()) : array_push($doneBookings, ...$c['list']->pluck('id')->all());
-            } catch (ShopeeException $e) {
-                $failed[] = $label($c).' ('.$e->getMessage().')';
+        $pending = array_keys($chunks);
+
+        $downloadBatch = function (array $indices) use (&$chunks, &$parts, &$doneOrders, &$doneBookings, &$failed, &$done, $dir, $api, $label, $progress): void {
+            if (! $indices) {
+                return;
             }
-            $done += $c['list']->count();
-            if ($progress) {
-                $progress($done);
+            $dlSpecs = [];
+            foreach ($indices as $i) {
+                $c = $chunks[$i];
+                $isOrder = $c['kind'] === 'order';
+                $sns = $c['list']->pluck($isOrder ? 'external_order_sn' : 'booking_sn')->all();
+                $dlSpecs[] = [
+                    'key' => $i, 'shop' => $c['list']->first()->marketplaceShop, 'method' => 'POST',
+                    'path' => $isOrder ? '/api/v2/logistics/download_shipping_document' : '/api/v2/logistics/download_booking_shipping_document',
+                    'data' => $isOrder
+                        ? ['shipping_document_type' => 'THERMAL_AIR_WAYBILL', 'order_list' => array_map(fn ($sn) => ['order_sn' => $sn], $sns)]
+                        : ['shipping_document_type' => 'THERMAL_AIR_WAYBILL', 'booking_list' => array_map(fn ($sn) => ['booking_sn' => $sn], $sns)],
+                ];
+            }
+            foreach ($api->poolRequests($dlSpecs, raw: true, concurrency: 4) as $i => $res) {
+                $c = $chunks[$i];
+                if ($res['ok']) {
+                    $path = "{$dir}/p".count($parts).'.pdf';
+                    file_put_contents($path, $res['data']);
+                    $parts[] = ['pdf' => $path, 'orders' => $c['list']->map(fn ($x) => [
+                        'sns' => array_values(array_filter($c['kind'] === 'order' ? [$x->external_order_sn, $x->tracking_number] : [$x->booking_sn, $x->order_sn, $x->tracking_number])),
+                        'rows' => self::rows($x->items),
+                    ])->values()->all()];
+                    $c['kind'] === 'order' ? array_push($doneOrders, ...$c['list']->pluck('id')->all()) : array_push($doneBookings, ...$c['list']->pluck('id')->all());
+                } else {
+                    $failed[] = $label($c).' ('.$res['error']->getMessage().')';
+                }
+                $done += $c['list']->count();
+                if ($progress) {
+                    $progress($done);
+                }
+            }
+        };
+
+        for ($round = 0; $round < 20 && $pending; $round++) {
+            $resSpecs = [];
+            foreach ($pending as $i) {
+                $c = $chunks[$i];
+                $isOrder = $c['kind'] === 'order';
+                $sns = $c['list']->pluck($isOrder ? 'external_order_sn' : 'booking_sn')->all();
+                $resSpecs[] = [
+                    'key' => $i, 'shop' => $c['list']->first()->marketplaceShop, 'method' => 'POST',
+                    'path' => $isOrder ? '/api/v2/logistics/get_shipping_document_result' : '/api/v2/logistics/get_booking_shipping_document_result',
+                    'data' => $isOrder
+                        ? ['order_list' => array_map(fn ($sn) => ['order_sn' => $sn, 'shipping_document_type' => 'THERMAL_AIR_WAYBILL'], $sns)]
+                        : ['booking_list' => array_map(fn ($sn) => ['booking_sn' => $sn, 'shipping_document_type' => 'THERMAL_AIR_WAYBILL'], $sns)],
+                ];
+            }
+            $ready = [];
+            $still = [];
+            foreach ($api->poolRequests($resSpecs) as $i => $res) {
+                $list = $res['ok'] ? ($res['data']['response']['result_list'] ?? []) : [];
+                if ($res['ok'] && collect($list)->where('status', 'PROCESSING')->count() > 0) {
+                    $still[] = $i;
+                } else {
+                    $ready[] = $i;
+                }
+            }
+            $downloadBatch($ready);
+            $pending = $still;
+            if ($pending) {
+                usleep(600_000);
             }
         }
+        $downloadBatch($pending);
 
         return [$parts, $doneOrders, $doneBookings, $failed];
     }
@@ -146,7 +226,7 @@ class AwbBatch
     /** Format and merge the parts with the Node formatter. Returns the page count, or null when it could not run. */
     public static function render(array $parts, string $out, array $printSettings = [], int $timeout = 600): ?int
     {
-        $node = config('services.node.binary') ?: (new ExecutableFinder)->find('node', null, ['/usr/local/bin', '/usr/bin']);
+        $node = config('services.node.binary') ?: (new ExecutableFinder)->find('node', null, ['/usr/local/bin', '/usr/bin', '/opt/homebrew/bin']);
         $script = base_path('scripts/awb/awb.mjs');
         if (! $node || ! is_file($script) || ! is_dir(base_path('scripts/awb/node_modules'))) {
             return null;

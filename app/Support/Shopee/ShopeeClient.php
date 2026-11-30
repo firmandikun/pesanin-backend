@@ -3,6 +3,7 @@
 namespace App\Support\Shopee;
 
 use App\Models\MarketplaceShop;
+use Illuminate\Http\Client\Pool;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -1021,6 +1022,81 @@ class ShopeeClient
         $res = Http::timeout(30)->acceptJson()->get($url);
 
         return $this->unwrap($res->json() ?? [], $res->status());
+    }
+
+    /**
+     * Execute multiple shop-signed requests concurrently in bounded batches.
+     *
+     * @param  list<array{key: string|int, shop: MarketplaceShop, method: string, path: string, data: array}>  $specs
+     * @return array<string|int, array{ok: true, data: array|string}|array{ok: false, error: ShopeeException}>
+     */
+    public function poolRequests(array $specs, bool $raw = false, int $concurrency = 5): array
+    {
+        $results = [];
+        $valid = [];
+        $checkedShops = [];
+        foreach ($specs as $spec) {
+            $shop = $spec['shop'];
+            if (! array_key_exists($shop->id, $checkedShops)) {
+                try {
+                    $this->ensureFreshToken($shop);
+                    $checkedShops[$shop->id] = null;
+                } catch (ShopeeException $e) {
+                    $checkedShops[$shop->id] = $e;
+                }
+            }
+            if ($checkedShops[$shop->id] !== null) {
+                $results[$spec['key']] = ['ok' => false, 'error' => $checkedShops[$shop->id]];
+            } else {
+                $valid[] = $spec;
+            }
+        }
+
+        foreach (array_chunk($valid, $concurrency) as $batch) {
+            $ts = time();
+            $responses = Http::pool(function (Pool $pool) use ($batch, $ts) {
+                $reqs = [];
+                foreach ($batch as $spec) {
+                    $shop = $spec['shop'];
+                    $path = $spec['path'];
+                    $common = [
+                        'partner_id' => $this->partnerId, 'timestamp' => $ts, 'access_token' => $shop->access_token,
+                        'shop_id' => $shop->shop_id, 'sign' => $this->sign($path, $ts, $shop->access_token, $shop->shop_id),
+                    ];
+                    $url = $this->host.$path.'?'.http_build_query($common);
+                    $http = $pool->as((string) $spec['key'])->timeout(30)->acceptJson();
+                    $reqs[] = $spec['method'] === 'GET'
+                        ? $http->get($url.'&'.$this->query($spec['data']))
+                        : $http->withBody(json_encode($spec['data'], JSON_UNESCAPED_SLASHES), 'application/json')->post($url);
+                }
+
+                return $reqs;
+            });
+
+            foreach ($batch as $spec) {
+                $k = (string) $spec['key'];
+                $res = $responses[$k] ?? null;
+                if ($res instanceof \Throwable || ! $res) {
+                    $results[$spec['key']] = ['ok' => false, 'error' => new ShopeeException($res instanceof \Throwable ? $res->getMessage() : 'Request failed')];
+                    continue;
+                }
+                if ($raw && str_contains((string) $res->header('Content-Type'), 'pdf')) {
+                    $results[$spec['key']] = ['ok' => true, 'data' => $res->body()];
+                    continue;
+                }
+                try {
+                    $json = $this->unwrap($res->json() ?? [], $res->status());
+                    if ($raw) {
+                        throw new ShopeeException('Dokumen resi belum siap, coba beberapa saat lagi.');
+                    }
+                    $results[$spec['key']] = ['ok' => true, 'data' => $json];
+                } catch (ShopeeException $e) {
+                    $results[$spec['key']] = ['ok' => false, 'error' => $e];
+                }
+            }
+        }
+
+        return $results;
     }
 
     /** Partner-level JSON endpoint (media uploads do not belong to a single shop). */
