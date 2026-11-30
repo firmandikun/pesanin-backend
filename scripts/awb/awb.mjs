@@ -228,7 +228,7 @@ function redrawItemTable(page, items, fonts, rowData, settings, opts) {
   for (let i = 0; i < rowsWithLines.length; i++) {
     const r = rowsWithLines[i];
     const first = y - fitSize - padTop;
-    if (first - (r.n - 1) * lh < minSafeY) break;
+    if (first - (r.n - 1) * lh - padBot < minSafeY) break;
     renderedCount++;
     page.drawText(r.no, { x: frameLeft + 3, y: first, size: Math.min(headerSize, fitSize), font: fonts.regular, color: ink });
     const qtyText = sanitize(fonts.regular, r.qty);
@@ -327,7 +327,8 @@ function redrawItemTable(page, items, fonts, rowData, settings, opts) {
     }
     return added;
   } : void 0;
-  return { ok: true, renderedCount, drawOverflow };
+  const actualBottomY = shouldRedrawStop && stop && bottomY > minSafeY + 14 ? bottomY - 14 : bottomY;
+  return { ok: true, renderedCount, bottomY: actualBottomY, drawOverflow };
 }
 function sanitize(font, s) {
   return [...s].map((c) => {
@@ -390,10 +391,11 @@ async function hideProductNames(bytes, group, printSettings, pdfjs2, docOptions)
   let outIdx = 0;
   for (let i = 0; i < pagesData.length; i++) {
     const { items, minY, match } = pagesData[i];
-    cropBottoms.push(Math.max(0, minY - 12));
     const startIndex = match ? offsetByOrder.get(match) ?? 0 : 0;
     const hasNextPage = !!match && pagesData.slice(i + 1).some((p) => p.match === match);
     const res = redrawItemTable(out.getPage(outIdx), items, fonts, match ? skuRows(match) : void 0, printSettings, { startIndex, hasNextPage });
+    const baseCrop = Math.max(0, minY - 12);
+    cropBottoms.push(res.ok && res.bottomY !== void 0 ? Math.min(baseCrop, Math.max(0, res.bottomY - 10)) : baseCrop);
     outIdx++;
     if (res.ok) {
       if (match) offsetByOrder.set(match, startIndex + res.renderedCount);
@@ -520,5 +522,5 @@ if (!merged.getPageCount()) {
   console.error(failed.join("\n") || "no pages");
   process.exit(1);
 }
-await writeFile(job.output, await merged.save());
+await writeFile(job.output, await merged.save({ useObjectStreams: false }));
 console.log(JSON.stringify({ ok: true, pages: merged.getPageCount(), failed }));
