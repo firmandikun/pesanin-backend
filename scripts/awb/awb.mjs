@@ -36977,8 +36977,8 @@ async function hideProductNames(bytes, group, printSettings, pdfjs2, docOptions,
   if (customFonts2) {
     out.registerFontkit(import_fontkit.default);
     fonts = {
-      regular: await out.embedFont(customFonts2.regular, { subset: false }),
-      bold: await out.embedFont(customFonts2.bold, { subset: false })
+      regular: await out.embedFont(customFonts2.regular, { subset: true }),
+      bold: await out.embedFont(customFonts2.bold, { subset: true })
     };
   } else {
     fonts = { regular: await out.embedFont(StandardFonts.Helvetica), bold: await out.embedFont(StandardFonts.HelveticaBold) };
@@ -37031,6 +37031,9 @@ async function hideProductNames(bytes, group, printSettings, pdfjs2, docOptions,
       page.drawRectangle({ x: x - 0.5, y: y - h * 0.3, width: Math.min(it.width, x1 - x) + 1, height: h * 1.4, color: rgb2(1, 1, 1) });
     }
   }
+  await fonts.regular.embed();
+  await fonts.bold.embed();
+  await out.flush();
   return { doc: out, cropBottoms };
 }
 async function appendAwbPages(merged2, src, cropBottoms, printSettings) {
