@@ -36623,17 +36623,20 @@ function redrawItemTable(page, items, fonts, rowData, settings, opts) {
   const startIndex = opts?.startIndex ?? 0;
   const hasNextPage = opts?.hasNextPage ?? false;
   const detectedLeft = hash ? hash.transform[4] : name.transform[4] - 20;
-  const frameLeft = detectedLeft >= 15 ? 14.17 : Math.max(10, detectedLeft - 2);
-  const frameRight = pw - frameLeft;
+  const frameLeft = Math.max(8, detectedLeft - 3);
   const x = {
     name: name.transform[4] - 1,
     sku: sku ? sku.transform[4] - 1 : null,
     variant: variant ? variant.transform[4] - 1 : null,
     qty: qty.transform[4] - 1
   };
+  const rotRight = items.find((i) => Math.abs(i.transform[0]) < 0.1 && Math.abs(i.transform[1]) > 0.1 && i.transform[4] > x.qty + 5);
+  const rotRightEdge = rotRight ? rotRight.transform[1] > 0 ? rotRight.transform[4] - (rotRight.height || 6) - 2 : rotRight.transform[4] - 2 : null;
+  const qtyRightEdge = qty.transform[4] + (qty.width || 12) + 8;
+  const frameRight = rotRightEdge && rotRightEdge > x.qty + 12 ? Math.min(pw - 8, rotRightEdge) : Math.max(x.qty + 18, Math.min(pw - frameLeft, qtyRightEdge));
   const customSize = settings?.sku_font_size ? Number(settings.sku_font_size) : void 0;
   const size = customSize && customSize >= 5 && customSize <= 16 ? customSize : name.height || name.transform[3] || 7;
-  const headerSize = Math.min(size, 8);
+  const headerSize = Math.min(size, 6.8);
   const below = items.filter((i) => i.str.trim() && i.transform[5] < hy - 1).sort((a, b) => b.transform[5] - a.transform[5]);
   const stop = below.find(
     (i) => /^(Pesan|Komentar|Catatan|Note)/i.test(i.str.trim()) || i.transform[4] < x.name && !/^\d+$/.test(i.str.trim()) && i.transform[5] < hy - size * 2.5
@@ -36769,15 +36772,16 @@ function redrawItemTable(page, items, fonts, rowData, settings, opts) {
     return divQty - colX[1] - 5;
   };
   const topY = hy + 6;
-  const headerBottomY = hy - 3.5;
+  const headerTextY = topY - headerSize - 2.2;
+  const headerBottomY = headerTextY - 2.8;
   const minSafeY = 20;
   const lowest = body.length ? Math.min(...body.map((i) => i.transform[5])) : hy - size * 3;
   const origBottom = stop ? stop.transform[5] + (stop.height || size) * 0.8 : lowest - size * 0.4;
   let fitSize = size;
-  let padTop = 2.5;
-  let padBot = 3;
+  let padTop = 3;
+  let padBot = 3.5;
   const computeLayout = (fs, pt, pb) => {
-    const lineH = fs * 1.14;
+    const lineH = fs * 1.2;
     const mapped = body2.map((r) => {
       const lines = r.cells.map((c, k) => wrap(c, fonts.bold, fs, widthFor(k)));
       const n = Math.max(1, ...lines.map((l) => l.length));
@@ -36791,8 +36795,8 @@ function redrawItemTable(page, items, fonts, rowData, settings, opts) {
   const origAvailH = Math.max(40, headerBottomY - origBottom);
   while (fitSize > 5 && (layout.totalH > maxAvailH || body2.length >= 4 && layout.totalH > origAvailH && fitSize > 5.5)) {
     fitSize = Math.max(5, fitSize - 0.5);
-    padTop = fitSize <= 6.5 ? 1.5 : 2;
-    padBot = fitSize <= 6.5 ? 1.8 : 2.2;
+    padTop = fitSize <= 6.5 ? 1.8 : 2.2;
+    padBot = fitSize <= 6.5 ? 2 : 2.5;
     layout = computeLayout(fitSize, padTop, padBot);
   }
   const lh = layout.lineH;
@@ -36805,8 +36809,19 @@ function redrawItemTable(page, items, fonts, rowData, settings, opts) {
   if (shouldRedrawStop && stop) {
     targetBottom = Math.max(minSafeY - 8, Math.min(targetBottom, stop.transform[5] - 4, estimatedBottomY - 14));
   }
-  const clearLeft = Math.max(4, Math.min(frameLeft - 1, detectedLeft - 3));
-  const clearRight = Math.min(pw - 4, Math.max(frameRight + 1, pw - clearLeft));
+  const clearLeft = Math.max(4, Math.min(frameLeft - 1, detectedLeft - 4));
+  const clearRight = rotRightEdge && rotRightEdge > x.qty + 12 ? Math.min(pw - 4, Math.max(frameRight + 1, rotRightEdge + 0.5)) : Math.min(pw - 4, Math.max(frameRight + 1, qtyRightEdge + 2));
+  const clearFloor = shouldRedrawStop ? Math.min(targetBottom, estimatedBottomY - 15) : targetBottom;
+  for (const it of below) {
+    if (Math.abs(it.transform[0]) < 0.1) continue;
+    const ix = it.transform[4];
+    const iy = it.transform[5];
+    const ih = it.height || Math.abs(it.transform[3]) || 6;
+    if (ix < clearLeft - 2 || ix > clearRight + 2) continue;
+    if (iy <= targetBottom + 2 && iy + ih >= clearFloor - 2) {
+      targetBottom = Math.max(2, Math.min(targetBottom, iy - 2));
+    }
+  }
   page.drawRectangle({
     x: clearLeft,
     y: targetBottom,
@@ -36814,8 +36829,8 @@ function redrawItemTable(page, items, fonts, rowData, settings, opts) {
     height: topY - targetBottom,
     color: rgb(1, 1, 1)
   });
-  page.drawText("#", { x: frameLeft + 3, y: hy, size: headerSize, font: fonts.bold, color: ink });
-  heads.forEach((t, k) => page.drawText(t, { x: headX[k], y: hy, size: headerSize, font: fonts.bold, color: ink }));
+  page.drawText("#", { x: frameLeft + 3.5, y: headerTextY, size: headerSize, font: fonts.bold, color: ink });
+  heads.forEach((t, k) => page.drawText(t, { x: headX[k], y: headerTextY, size: headerSize, font: fonts.bold, color: ink }));
   if (showBorders) {
     line(topY);
     line(headerBottomY);
@@ -36829,7 +36844,7 @@ function redrawItemTable(page, items, fonts, rowData, settings, opts) {
     const first = y - fitSize - padTop;
     if (first - (r.n - 1) * lh - padBot < minSafeY) break;
     renderedCount++;
-    page.drawText(r.no, { x: frameLeft + 3, y: first, size: Math.min(headerSize, fitSize), font: fonts.regular, color: ink });
+    page.drawText(r.no, { x: frameLeft + 3.5, y: first, size: Math.min(headerSize, fitSize), font: fonts.regular, color: ink });
     const qtyText = sanitize(fonts.regular, r.qty);
     page.drawText(qtyText, { x: qtyX, y: first, size: Math.max(fitSize, 6), font: fonts.bold, color: ink });
     if ((parseInt(r.qty, 10) || 1) > 1) {
