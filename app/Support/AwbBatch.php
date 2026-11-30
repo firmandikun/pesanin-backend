@@ -156,7 +156,7 @@ class AwbBatch
                         : ['shipping_document_type' => 'THERMAL_AIR_WAYBILL', 'booking_list' => array_map(fn ($sn) => ['booking_sn' => $sn], $sns)],
                 ];
             }
-            foreach ($api->poolRequests($dlSpecs, raw: true, concurrency: 4) as $i => $res) {
+            foreach ($api->poolRequests($dlSpecs, true, 4) as $i => $res) {
                 $c = $chunks[$i];
                 if ($res['ok']) {
                     $path = "{$dir}/p".count($parts).'.pdf';
