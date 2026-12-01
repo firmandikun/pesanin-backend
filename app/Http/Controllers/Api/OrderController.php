@@ -77,7 +77,28 @@ class OrderController extends Controller
         $q = \App\Models\ShopeeBooking::where('user_id', $request->user()->id)->when($map[$state], fn ($b, $st) => $b->whereIn('booking_status', $st))
             ->when($request->query('shopee_courier'), fn ($b, $c) => $b->where('shipping_carrier', $c))
             ->when($request->query('marketplace_shop_id'), fn ($b, $id) => $b->where('marketplace_shop_id', $id))
-            ->when($request->query('search'), fn ($b, $s) => $b->where(fn ($w) => $w->where('booking_sn', 'like', "%{$s}%")->orWhere('tracking_number', 'like', "%{$s}%")));
+            ->when($request->query('search'), function ($b, $s) use ($request) {
+                $likeLower = '%'.mb_strtolower((string) $s).'%';
+                $by = (string) $request->query('search_by', '');
+                $b->where(function ($w) use ($s, $likeLower, $by) {
+                    if ($by === 'product') {
+                        $w->whereRaw('LOWER(CAST(items AS CHAR)) LIKE ?', [$likeLower]);
+                    } elseif ($by === 'resi') {
+                        $w->where('tracking_number', 'like', "%{$s}%");
+                    } elseif ($by === 'sn') {
+                        $w->where('booking_sn', 'like', "%{$s}%")
+                            ->orWhere('order_sn', 'like', "%{$s}%")
+                            ->orWhere('tracking_number', 'like', "%{$s}%");
+                    } elseif ($by === 'buyer') {
+                        $w->where('booking_sn', 'like', "%{$s}%")->orWhere('order_sn', 'like', "%{$s}%");
+                    } else {
+                        $w->where('booking_sn', 'like', "%{$s}%")
+                            ->orWhere('order_sn', 'like', "%{$s}%")
+                            ->orWhere('tracking_number', 'like', "%{$s}%")
+                            ->orWhereRaw('LOWER(CAST(items AS CHAR)) LIKE ?', [$likeLower]);
+                    }
+                });
+            });
         $total = (clone $q)->count();
 
         return ['total' => $total, 'data' => $request->integer('page', 1) > 1 ? [] : $q->with('marketplaceShop:id,shop_name')->latest('booked_at')->limit(200)->get()];
@@ -401,13 +422,33 @@ class OrderController extends Controller
             $q->whereIn('phone', $dupes);
         }
         if ($s = $request->query('search')) {
-            $q->where(fn ($qq) => $qq->where('customer_name', 'like', "%{$s}%")
-                ->orWhere('phone', 'like', "%{$s}%")
-                ->orWhere('code', 'like', "%{$s}%")
-                ->orWhere('tracking_number', 'like', "%{$s}%")
-                ->orWhere('external_order_sn', 'like', "%{$s}%")
-                // Shopee: product name / SKU in the items, and the buyer's username.
-                ->orWhere(fn ($w) => $w->where('channel', 'shopee')->where(fn ($x) => $x->where('items', 'like', "%{$s}%")->orWhere('custom_fields', 'like', "%{$s}%"))));
+            $likeLower = '%'.mb_strtolower((string) $s).'%';
+            $by = (string) $request->query('search_by', '');
+            $q->where(function ($qq) use ($s, $likeLower, $by) {
+                if ($by === 'product') {
+                    $qq->whereRaw('LOWER(CAST(items AS CHAR)) LIKE ?', [$likeLower])
+                        ->orWhereHas('product', fn ($p) => $p->where('name', 'like', "%{$s}%")->orWhere('sku', 'like', "%{$s}%"));
+                } elseif ($by === 'buyer') {
+                    $qq->where('customer_name', 'like', "%{$s}%")
+                        ->orWhere('phone', 'like', "%{$s}%")
+                        ->orWhereRaw('LOWER(CAST(custom_fields AS CHAR)) LIKE ?', [$likeLower]);
+                } elseif ($by === 'resi') {
+                    $qq->where('tracking_number', 'like', "%{$s}%");
+                } elseif ($by === 'sn') {
+                    $qq->where('code', 'like', "%{$s}%")
+                        ->orWhere('external_order_sn', 'like', "%{$s}%")
+                        ->orWhere('tracking_number', 'like', "%{$s}%");
+                } else {
+                    $qq->where('customer_name', 'like', "%{$s}%")
+                        ->orWhere('phone', 'like', "%{$s}%")
+                        ->orWhere('code', 'like', "%{$s}%")
+                        ->orWhere('tracking_number', 'like', "%{$s}%")
+                        ->orWhere('external_order_sn', 'like', "%{$s}%")
+                        // Shopee: product name / SKU in the items, and the buyer's username (case-insensitive on JSON columns).
+                        ->orWhere(fn ($w) => $w->where('channel', 'shopee')->where(fn ($x) => $x->whereRaw('LOWER(CAST(items AS CHAR)) LIKE ?', [$likeLower])
+                            ->orWhereRaw('LOWER(CAST(custom_fields AS CHAR)) LIKE ?', [$likeLower])));
+                }
+            });
         }
 
         return $q;

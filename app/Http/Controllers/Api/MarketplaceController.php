@@ -164,8 +164,12 @@ class MarketplaceController extends Controller
         $q = \App\Models\ShopeeReturn::where('user_id', $request->user()->id)->with('marketplaceShop:id,shop_name')
             ->when($data['shop_id'] ?? null, fn ($b, $id) => $b->where('marketplace_shop_id', $id))
             ->when(($data['filter'] ?? 'all') === 'open', fn ($b) => $b->whereIn('status', \App\Models\ShopeeReturn::NEEDS_SELLER))
-            ->when($data['search'] ?? null, fn ($b, $s) => $b->where(fn ($w) => $w->where('return_sn', 'like', "%{$s}%")->orWhere('order_sn', 'like', "%{$s}%")
-                ->orWhere('buyer_username', 'like', "%{$s}%")->orWhere('tracking_number', 'like', "%{$s}%")));
+            ->when($data['search'] ?? null, function ($b, $s) {
+                $likeLower = '%'.mb_strtolower((string) $s).'%';
+                $b->where(fn ($w) => $w->where('return_sn', 'like', "%{$s}%")->orWhere('order_sn', 'like', "%{$s}%")
+                    ->orWhere('buyer_username', 'like', "%{$s}%")->orWhere('tracking_number', 'like', "%{$s}%")
+                    ->orWhereRaw('LOWER(CAST(items AS CHAR)) LIKE ?', [$likeLower]));
+            });
 
         $page = $q->orderByRaw('CASE WHEN status IN (\'REQUESTED\', \'PROCESSING\') THEN 0 ELSE 1 END')->latest('requested_at')
             ->paginate($data['per_page'] ?? 10);
