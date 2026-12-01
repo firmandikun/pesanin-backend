@@ -75,17 +75,9 @@ class ShopeeProductToolsController extends Controller
     /** Refresh views / likes / sales of every product now (also runs daily). */
     public function statsSync(Request $request)
     {
-        $n = 0;
-        $errors = [];
-        foreach (MarketplaceShop::where('user_id', $request->user()->id)->where('is_demo', false)->where('status', 'active')->get() as $s) {
-            try {
-                $n += (new ShopeeProductTools)->syncStats($s);
-            } catch (\Throwable $e) {
-                $errors[] = "{$s->shop_name}: {$e->getMessage()}";
-            }
-        }
+        $shops = MarketplaceShop::where('user_id', $request->user()->id)->where('is_demo', false)->where('status', 'active')->get();
 
-        return ['products' => $n, 'errors' => $errors];
+        return (new ShopeeProductTools)->syncStatsMany($shops);
     }
 
     public function prices(Request $request)

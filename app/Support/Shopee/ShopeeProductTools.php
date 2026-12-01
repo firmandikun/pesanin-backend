@@ -66,14 +66,41 @@ class ShopeeProductTools
         return $cfg;
     }
 
-    /** Today's views / likes / sales of every product of the shop. @return int products stored */
-    public function syncStats(MarketplaceShop $shop): int
+    /** Today's views / likes / sales of every product across one or more shops (concurrently via poolRequests). */
+    public function syncStatsMany(iterable $shops): array
     {
-        $ids = MarketplaceListing::where('marketplace_shop_id', $shop->id)->whereIn('status', ['NORMAL', 'UNLIST'])->distinct()->pluck('item_id')->all();
+        $shops = collect($shops);
+        $shopById = $shops->keyBy('id');
+        $idsByShop = MarketplaceListing::whereIn('marketplace_shop_id', $shopById->keys())
+            ->whereIn('status', ['NORMAL', 'UNLIST'])
+            ->select('marketplace_shop_id', 'item_id')
+            ->distinct()
+            ->get()
+            ->groupBy('marketplace_shop_id');
+        $specs = [];
+        $specShop = [];
+        foreach ($shops as $shop) {
+            $ids = ($idsByShop[$shop->id] ?? collect())->pluck('item_id')->all();
+            foreach (array_chunk($ids, 50) as $chunk) {
+                $key = count($specs);
+                $specs[] = [
+                    'key' => $key, 'shop' => $shop, 'method' => 'GET',
+                    'path' => '/api/v2/product/get_item_extra_info',
+                    'data' => ['item_id_list' => implode(',', $chunk)],
+                ];
+                $specShop[$key] = $shop;
+            }
+        }
         $today = now('Asia/Jakarta')->toDateString();
         $count = 0;
-        foreach (array_chunk($ids, 50) as $chunk) {
-            foreach ($this->api->itemExtraInfo($shop, $chunk) as $i) {
+        $errors = [];
+        foreach ($this->api->poolRequests($specs, false, 6) as $key => $res) {
+            $shop = $specShop[$key];
+            if (! $res['ok']) {
+                $errors[$shop->id] = "{$shop->shop_name}: {$res['error']->getMessage()}";
+                continue;
+            }
+            foreach ($res['data']['response']['item_list'] ?? [] as $i) {
                 MarketplaceItemStat::updateOrCreate(
                     ['marketplace_shop_id' => $shop->id, 'item_id' => (int) $i['item_id'], 'date' => $today],
                     ['views' => (int) ($i['views'] ?? 0), 'likes' => (int) ($i['likes'] ?? 0), 'sales' => (int) ($i['sale'] ?? 0),
@@ -83,7 +110,13 @@ class ShopeeProductTools
             }
         }
 
-        return $count;
+        return ['products' => $count, 'errors' => array_values($errors)];
+    }
+
+    /** Today's views / likes / sales of every product of the shop. @return int products stored */
+    public function syncStats(MarketplaceShop $shop): int
+    {
+        return $this->syncStatsMany([$shop])['products'];
     }
 
     /**

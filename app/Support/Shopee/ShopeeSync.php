@@ -24,6 +24,131 @@ class ShopeeSync
         $shop->update(['shop_name' => $info['shop_name'] ?? $shop->shop_name, 'region' => $info['region'] ?? $shop->region]);
     }
 
+    /** Fetch base info for >50 item IDs concurrently (chunks of 50). */
+    private function fetchItemBaseInfos(MarketplaceShop $shop, array $itemIds): array
+    {
+        $chunks = array_chunk(array_values(array_unique(array_filter(array_map('intval', $itemIds)))), 50);
+        if (! $chunks) {
+            return [];
+        }
+        if (count($chunks) === 1) {
+            return $this->api->itemBaseInfo($shop, $chunks[0]);
+        }
+        $specs = [];
+        foreach ($chunks as $k => $chunk) {
+            $specs[] = [
+                'key' => $k, 'shop' => $shop, 'method' => 'GET',
+                'path' => '/api/v2/product/get_item_base_info',
+                'data' => ['item_id_list' => implode(',', $chunk)],
+            ];
+        }
+        $items = [];
+        foreach ($this->api->poolRequests($specs, false, 5) as $res) {
+            if ($res['ok']) {
+                array_push($items, ...($res['data']['response']['item_list'] ?? []));
+            }
+        }
+
+        return $items;
+    }
+
+    /** Fetch variations for all `has_model` items concurrently. @return array<int, array> */
+    private function fetchModelsForItems(MarketplaceShop $shop, array $items): array
+    {
+        $ids = [];
+        foreach ($items as $it) {
+            if (! empty($it['has_model']) && ! empty($it['item_id'])) {
+                $ids[] = (int) $it['item_id'];
+            }
+        }
+        $ids = array_values(array_unique($ids));
+        if (! $ids) {
+            return [];
+        }
+        if (count($ids) === 1) {
+            return [$ids[0] => $this->api->modelList($shop, $ids[0])];
+        }
+        $specs = [];
+        foreach ($ids as $id) {
+            $specs[] = [
+                'key' => $id, 'shop' => $shop, 'method' => 'GET',
+                'path' => '/api/v2/product/get_model_list',
+                'data' => ['item_id' => $id],
+            ];
+        }
+        $models = [];
+        foreach ($this->api->poolRequests($specs, false, 6) as $id => $res) {
+            if ($res['ok']) {
+                $models[(int) $id] = $res['data']['response'] ?? [];
+            }
+        }
+
+        return $models;
+    }
+
+    /** Fetch order details concurrently across 50-order chunks. */
+    private function fetchOrderDetails(MarketplaceShop $shop, array $orderSns): array
+    {
+        $chunks = array_chunk(array_values(array_unique(array_filter($orderSns))), 50);
+        if (! $chunks) {
+            return [];
+        }
+        if (count($chunks) === 1) {
+            return $this->api->orderDetail($shop, $chunks[0]);
+        }
+        $specs = [];
+        foreach ($chunks as $k => $chunk) {
+            $specs[] = [
+                'key' => $k, 'shop' => $shop, 'method' => 'GET',
+                'path' => '/api/v2/order/get_order_detail',
+                'data' => [
+                    'order_sn_list' => implode(',', $chunk),
+                    'request_order_status_pending' => 'true',
+                    'response_optional_fields' => 'buyer_user_id,pending_terms,buyer_username,recipient_address,item_list,total_amount,shipping_carrier,checkout_shipping_carrier,payment_method,estimated_shipping_fee,actual_shipping_fee,pay_time,package_list,cod,cancel_reason,buyer_cancel_reason,fulfillment_flag',
+                ],
+            ];
+        }
+        $details = [];
+        foreach ($this->api->poolRequests($specs, false, 5) as $res) {
+            if ($res['ok']) {
+                array_push($details, ...($res['data']['response']['order_list'] ?? []));
+            }
+        }
+
+        return $details;
+    }
+
+    /** Fetch booking details concurrently across 50-booking chunks. */
+    private function fetchBookingDetails(MarketplaceShop $shop, array $bookingSns): array
+    {
+        $chunks = array_chunk(array_values(array_unique(array_filter($bookingSns))), 50);
+        if (! $chunks) {
+            return [];
+        }
+        if (count($chunks) === 1) {
+            return $this->api->bookingDetail($shop, $chunks[0]);
+        }
+        $specs = [];
+        foreach ($chunks as $k => $chunk) {
+            $specs[] = [
+                'key' => $k, 'shop' => $shop, 'method' => 'GET',
+                'path' => '/api/v2/order/get_booking_detail',
+                'data' => [
+                    'booking_sn_list' => implode(',', $chunk),
+                    'response_optional_fields' => 'item_list,shipping_carrier,cancel_by,cancel_reason,fulfillment_flag,pickup_done_time',
+                ],
+            ];
+        }
+        $details = [];
+        foreach ($this->api->poolRequests($specs, false, 5) as $res) {
+            if ($res['ok']) {
+                array_push($details, ...($res['data']['response']['booking_list'] ?? []));
+            }
+        }
+
+        return $details;
+    }
+
     /** Refresh listing details (SKU, name, image, price, stock) for specific Shopee item IDs. */
     public function syncItems(MarketplaceShop $shop, array $itemIds): int
     {
@@ -32,11 +157,11 @@ class ShopeeSync
             return 0;
         }
         $skuMap = Product::where('user_id', $shop->user_id)->whereNotNull('sku')->pluck('id', 'sku')->all();
+        $items = $this->fetchItemBaseInfos($shop, $ids);
+        $models = $this->fetchModelsForItems($shop, $items);
         $count = 0;
-        foreach (array_chunk($ids, 50) as $chunk) {
-            foreach ($this->api->itemBaseInfo($shop, $chunk) as $item) {
-                $count += $this->upsertItem($shop, $item, $skuMap);
-            }
+        foreach ($items as $item) {
+            $count += $this->upsertItem($shop, $item, $skuMap, $models[(int) ($item['item_id'] ?? 0)] ?? null);
         }
 
         return $count;
@@ -48,16 +173,16 @@ class ShopeeSync
         $count = 0;
         $offset = 0;
         $syncedItemIds = [];
-        $skuMap = Product::where('user_id', $shop->user_id)->whereNotNull('sku')->pluck('id', 'sku');
+        $skuMap = Product::where('user_id', $shop->user_id)->whereNotNull('sku')->pluck('id', 'sku')->all();
         do {
             $page = $this->api->itemList($shop, $offset);
             $ids = array_column($page['item'] ?? [], 'item_id');
             if ($ids) {
                 $syncedItemIds = array_merge($syncedItemIds, array_map('intval', $ids));
-                foreach (array_chunk($ids, 50) as $chunk) {
-                    foreach ($this->api->itemBaseInfo($shop, $chunk) as $item) {
-                        $count += $this->upsertItem($shop, $item, $skuMap->all());
-                    }
+                $items = $this->fetchItemBaseInfos($shop, $ids);
+                $models = $this->fetchModelsForItems($shop, $items);
+                foreach ($items as $item) {
+                    $count += $this->upsertItem($shop, $item, $skuMap, $models[(int) ($item['item_id'] ?? 0)] ?? null);
                 }
             }
             $offset = $page['next_offset'] ?? 0;
@@ -79,14 +204,14 @@ class ShopeeSync
         return $count;
     }
 
-    private function upsertItem(MarketplaceShop $shop, array $item, array $skuMap): int
+    private function upsertItem(MarketplaceShop $shop, array $item, array $skuMap, ?array $prefetchedModels = null): int
     {
         $image = $item['image']['image_url_list'][0] ?? null;
         // Parent (item-level) SKU, shown as "SKU Induk". Variation rows carry it alongside their own model SKU.
         $itemSku = ($item['item_sku'] ?? '') ?: null;
         $rows = [];
         if (! empty($item['has_model'])) {
-            $models = $this->api->modelList($shop, $item['item_id']);
+            $models = $prefetchedModels ?? $this->api->modelList($shop, $item['item_id']);
             $tiers = $models['tier_variation'] ?? [];
             foreach ($models['model'] ?? [] as $m) {
                 $name = collect($m['tier_index'] ?? [])->map(fn ($idx, $t) => $tiers[$t]['option_list'][$idx]['option'] ?? null)->filter()->implode(', ');
@@ -136,7 +261,7 @@ class ShopeeSync
         $start = $first ? now()->subDays($days) : $shop->orders_synced_at->copy()->subHour();
         for ($from = $start->copy(); $from < $end; $from->addDays(15)) {
             $to = $from->copy()->addDays(15)->min($end);
-            $count += $this->pull($shop, $from->timestamp, $to->timestamp, $first ? 'create_time' : 'update_time');
+            $count += $this->pull($shop, $from->timestamp, $to->timestamp, $first ? 'create_time' : 'update_time', deferEscrow: true);
         }
         $count += $this->reconcileOpen($shop);
         // Bookings and returns are optional modules; never fail the order sync for them.
@@ -292,15 +417,13 @@ class ShopeeSync
                 if ($needSns) {
                     $listingsCache ??= MarketplaceListing::where('marketplace_shop_id', $shop->id)->get()->keyBy(fn ($l) => $l->item_id.':'.$l->model_id);
                     $deferEscrow = count($needSns) > 5;
-                    foreach (array_chunk($needSns, 50) as $chunk) {
-                        $existingMap = Order::where('marketplace_shop_id', $shop->id)
-                            ->whereIn('external_order_sn', $chunk)
-                            ->get()
-                            ->keyBy('external_order_sn');
-                        foreach ($this->api->orderDetail($shop, $chunk) as $detail) {
-                            $this->upsertOrder($shop, $detail, $deferEscrow, $listingsCache, $existingMap[$detail['order_sn'] ?? ''] ?? null);
-                            $upserted++;
-                        }
+                    $existingMap = Order::where('marketplace_shop_id', $shop->id)
+                        ->whereIn('external_order_sn', $needSns)
+                        ->get()
+                        ->keyBy('external_order_sn');
+                    foreach ($this->fetchOrderDetails($shop, $needSns) as $detail) {
+                        $this->upsertOrder($shop, $detail, $deferEscrow, $listingsCache, $existingMap[$detail['order_sn'] ?? ''] ?? null);
+                        $upserted++;
                     }
                 }
             }
@@ -339,10 +462,7 @@ class ShopeeSync
                 ->latest('created_at')
                 ->limit(15)
                 ->get();
-            foreach ($toSettle as $order) {
-                $this->fees($shop, $order);
-                $settled++;
-            }
+            $settled = $this->settleOrders($shop, $toSettle);
         }
 
         return [
@@ -368,11 +488,11 @@ class ShopeeSync
             if ($seen !== null) {
                 array_push($seen, ...$sns);
             }
-            foreach (array_chunk($sns, 50) as $chunk) {
+            if ($sns) {
                 $existingMap = $deferEscrow
-                    ? Order::where('marketplace_shop_id', $shop->id)->whereIn('external_order_sn', $chunk)->get()->keyBy('external_order_sn')
+                    ? Order::where('marketplace_shop_id', $shop->id)->whereIn('external_order_sn', $sns)->get()->keyBy('external_order_sn')
                     : collect();
-                foreach ($this->api->orderDetail($shop, $chunk) as $detail) {
+                foreach ($this->fetchOrderDetails($shop, $sns) as $detail) {
                     $this->upsertOrder($shop, $detail, $deferEscrow, $listingsCache, $existingMap[$detail['order_sn'] ?? ''] ?? null);
                     $count++;
                 }
@@ -397,16 +517,42 @@ class ShopeeSync
         // (read with request_order_status_pending) tells PENDING, so they are re-checked every run until released.
         $open = ['PENDING', 'READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP', 'SHIPPED', 'TO_CONFIRM_RECEIVE'];
         $listed = []; // order_sn => status Shopee reports
+        $winSpecs = [];
+        $winMeta = [];
+        $end = now();
         foreach ($listable as $status => $days) {
-            for ($end = now(), $from = $end->copy()->subDays($days); $from < $end; $from->addDays(15)) {
-                $cursor = '';
-                do {
-                    $page = $this->api->orderList($shop, $from->timestamp, $from->copy()->addDays(15)->min($end)->timestamp, $cursor, 'create_time', $status);
-                    foreach ($page['order_list'] ?? [] as $o) {
-                        $listed[$o['order_sn']] = $o['order_status'] ?? $status;
-                    }
-                    $cursor = $page['next_cursor'] ?? '';
-                } while (! empty($page['more']));
+            for ($from = $end->copy()->subDays($days); $from < $end; $from->addDays(15)) {
+                $wFrom = $from->timestamp;
+                $wTo = $from->copy()->addDays(15)->min($end)->timestamp;
+                $key = count($winSpecs);
+                $winSpecs[] = [
+                    'key' => $key, 'shop' => $shop, 'method' => 'GET',
+                    'path' => '/api/v2/order/get_order_list',
+                    'data' => [
+                        'time_range_field' => 'create_time', 'time_from' => $wFrom, 'time_to' => $wTo,
+                        'page_size' => 100, 'cursor' => '', 'order_status' => $status,
+                        'response_optional_fields' => 'order_status',
+                    ],
+                ];
+                $winMeta[$key] = [$status, $wFrom, $wTo];
+            }
+        }
+        foreach ($this->api->poolRequests($winSpecs, false, 6) as $key => $res) {
+            if (! $res['ok']) {
+                continue;
+            }
+            [$status, $wFrom, $wTo] = $winMeta[$key];
+            $page = $res['data']['response'] ?? [];
+            foreach ($page['order_list'] ?? [] as $o) {
+                $listed[$o['order_sn']] = $o['order_status'] ?? $status;
+            }
+            $cursor = $page['next_cursor'] ?? '';
+            while (! empty($page['more']) && $cursor !== '') {
+                $page = $this->api->orderList($shop, $wFrom, $wTo, $cursor, 'create_time', $status);
+                foreach ($page['order_list'] ?? [] as $o) {
+                    $listed[$o['order_sn']] = $o['order_status'] ?? $status;
+                }
+                $cursor = $page['next_cursor'] ?? '';
             }
         }
         $local = Order::where('marketplace_shop_id', $shop->id)->whereNotNull('external_order_sn')
@@ -418,18 +564,19 @@ class ShopeeSync
             ->whereNotIn('external_order_sn', array_keys($listed) ?: [''])->pluck('external_order_sn')->filter()->all();
         // Open orders synced before buyer/payment/deadline details were stored: fill them in once.
         $backfill = Order::where('marketplace_shop_id', $shop->id)->whereIn('external_status', $open)
-            ->whereNull('payment_channel')->limit(500)->pluck('external_order_sn')->filter()->all();
+            ->whereNull('payment_channel')->limit(200)->pluck('external_order_sn')->filter()->all();
         // Open orders whose stored items hold no non-empty item SKU (induk) yet: refresh so the AWB label can print
-        // SKU Induk / SKU Variasi. Matches both legacy rows missing the key and rows synced while the SKU was still
-        // empty ("item_sku":null) — the marker is the absence of a non-empty value `"item_sku":"…"`. Bounded to the
-        // open (to-ship) queue and 500 per run; orders Shopee genuinely has no SKU for stay in this set but churn out
-        // as they ship.
+        // SKU Induk / SKU Variasi.
         $skuBackfill = Order::where('marketplace_shop_id', $shop->id)->whereIn('external_status', $open)
-            ->where('items', 'not like', '%"item_sku":"%')->limit(500)->pluck('external_order_sn')->filter()->all();
+            ->where('items', 'not like', '%"item_sku":"%')->limit(100)->pluck('external_order_sn')->filter()->all();
+        $allSns = array_values(array_unique([...$refresh, ...$stale, ...$backfill, ...$skuBackfill]));
         $count = 0;
-        foreach (array_chunk(array_values(array_unique([...$refresh, ...$stale, ...$backfill, ...$skuBackfill])), 50) as $chunk) {
-            foreach ($this->api->orderDetail($shop, $chunk) as $detail) {
-                $this->upsertOrder($shop, $detail);
+        if ($allSns) {
+            $deferEscrow = count($allSns) > 5;
+            $listingsCache = $deferEscrow ? MarketplaceListing::where('marketplace_shop_id', $shop->id)->get()->keyBy(fn ($l) => $l->item_id.':'.$l->model_id) : null;
+            $existingMap = $deferEscrow ? Order::where('marketplace_shop_id', $shop->id)->whereIn('external_order_sn', $allSns)->get()->keyBy('external_order_sn') : collect();
+            foreach ($this->fetchOrderDetails($shop, $allSns) as $detail) {
+                $this->upsertOrder($shop, $detail, $deferEscrow, $listingsCache, $existingMap[$detail['order_sn'] ?? ''] ?? null);
                 $count++;
             }
         }
@@ -446,16 +593,41 @@ class ShopeeSync
         // Open reservations (30 days), shipped ones and those matched to a buyer order (60 days: parcels on the way).
         $windows = ['READY_TO_SHIP' => 30, 'PROCESSED' => 30, 'SHIPPED' => 60, 'MATCHED' => 60];
         $listed = []; // booking_sn => status Shopee reports
+        $winSpecs = [];
+        $winMeta = [];
+        $end = now();
         foreach ($windows as $status => $days) {
-            for ($end = now(), $from = $end->copy()->subDays($days); $from < $end; $from->addDays(15)) {
-                $cursor = '';
-                do {
-                    $page = $this->api->bookingList($shop, $from->timestamp, $from->copy()->addDays(15)->min($end)->timestamp, $cursor, 'create_time', $status);
-                    foreach ($page['booking_list'] ?? [] as $bk) {
-                        $listed[$bk['booking_sn']] = $bk['booking_status'] ?? $status;
-                    }
-                    $cursor = $page['next_cursor'] ?? '';
-                } while (! empty($page['more']));
+            for ($from = $end->copy()->subDays($days); $from < $end; $from->addDays(15)) {
+                $wFrom = $from->timestamp;
+                $wTo = $from->copy()->addDays(15)->min($end)->timestamp;
+                $key = count($winSpecs);
+                $winSpecs[] = [
+                    'key' => $key, 'shop' => $shop, 'method' => 'GET',
+                    'path' => '/api/v2/order/get_booking_list',
+                    'data' => [
+                        'time_range_field' => 'create_time', 'time_from' => $wFrom, 'time_to' => $wTo,
+                        'page_size' => 100, 'cursor' => '', 'booking_status' => $status,
+                    ],
+                ];
+                $winMeta[$key] = [$status, $wFrom, $wTo];
+            }
+        }
+        foreach ($this->api->poolRequests($winSpecs, false, 6) as $key => $res) {
+            if (! $res['ok']) {
+                continue;
+            }
+            [$status, $wFrom, $wTo] = $winMeta[$key];
+            $page = $res['data']['response'] ?? [];
+            foreach ($page['booking_list'] ?? [] as $bk) {
+                $listed[$bk['booking_sn']] = $bk['booking_status'] ?? $status;
+            }
+            $cursor = $page['next_cursor'] ?? '';
+            while (! empty($page['more']) && $cursor !== '') {
+                $page = $this->api->bookingList($shop, $wFrom, $wTo, $cursor, 'create_time', $status);
+                foreach ($page['booking_list'] ?? [] as $bk) {
+                    $listed[$bk['booking_sn']] = $bk['booking_status'] ?? $status;
+                }
+                $cursor = $page['next_cursor'] ?? '';
             }
         }
         $local = \App\Models\ShopeeBooking::where('marketplace_shop_id', $shop->id)->pluck('booking_status', 'booking_sn');
@@ -466,13 +638,12 @@ class ShopeeSync
         // last field added): refresh once so the Pengiriman Kilat rows and the printed label show thumbnail and SKU.
         $enrich = \App\Models\ShopeeBooking::where('marketplace_shop_id', $shop->id)
             ->whereIn('booking_status', ['READY_TO_SHIP', 'PROCESSED'])
-            ->where('items', 'not like', '%"item_sku"%')->limit(500)->pluck('booking_sn')->all();
+            ->where('items', 'not like', '%"item_sku"%')->limit(100)->pluck('booking_sn')->all();
         $count = 0;
-        foreach (array_chunk(array_values(array_unique([...$refresh, ...$stale, ...$enrich])), 50) as $chunk) {
-            foreach ($this->api->bookingDetail($shop, $chunk) as $d) {
-                $this->upsertBooking($shop, $d);
-                $count++;
-            }
+        $allBks = array_values(array_unique([...$refresh, ...$stale, ...$enrich]));
+        foreach ($this->fetchBookingDetails($shop, $allBks) as $d) {
+            $this->upsertBooking($shop, $d);
+            $count++;
         }
 
         return $count;
@@ -485,16 +656,39 @@ class ShopeeSync
     public function returns(MarketplaceShop $shop, int $days = 60): int
     {
         $count = 0;
-        for ($end = now(), $from = $end->copy()->subDays($days); $from < $end; $from->addDays(15)) {
-            $pageNo = 0;
-            do {
-                $res = $this->api->returnList($shop, $from->timestamp, $from->copy()->addDays(15)->min($end)->timestamp, $pageNo);
-                foreach ($res['return'] ?? [] as $r) {
+        $winSpecs = [];
+        $winMeta = [];
+        $end = now();
+        for ($from = $end->copy()->subDays($days); $from < $end; $from->addDays(15)) {
+            $wFrom = $from->timestamp;
+            $wTo = $from->copy()->addDays(15)->min($end)->timestamp;
+            $key = count($winSpecs);
+            $winSpecs[] = [
+                'key' => $key, 'shop' => $shop, 'method' => 'GET',
+                'path' => '/api/v2/returns/get_return_list',
+                'data' => ['page_no' => 0, 'page_size' => 100, 'create_time_from' => $wFrom, 'create_time_to' => $wTo],
+            ];
+            $winMeta[$key] = [$wFrom, $wTo];
+        }
+        foreach ($this->api->poolRequests($winSpecs, false, 4) as $key => $res) {
+            if (! $res['ok']) {
+                continue;
+            }
+            [$wFrom, $wTo] = $winMeta[$key];
+            $page = $res['data']['response'] ?? [];
+            foreach ($page['return'] ?? [] as $r) {
+                $this->upsertReturn($shop, $r);
+                $count++;
+            }
+            $pageNo = 1;
+            while (! empty($page['more']) && $pageNo < 50) {
+                $page = $this->api->returnList($shop, $wFrom, $wTo, $pageNo);
+                foreach ($page['return'] ?? [] as $r) {
                     $this->upsertReturn($shop, $r);
                     $count++;
                 }
                 $pageNo++;
-            } while (! empty($res['more']) && $pageNo < 50);
+            }
         }
 
         return $count;
@@ -592,17 +786,26 @@ class ShopeeSync
         $from = now()->subMinutes($minutes)->timestamp;
         $to = now()->timestamp;
         $cursor = '';
+        $allSns = [];
         do {
             $page = $this->api->orderList($shop, $from, $to, $cursor, 'update_time');
             $sns = array_column($page['order_list'] ?? [], 'order_sn');
-            foreach (array_chunk($sns, 50) as $chunk) {
-                foreach ($this->api->orderDetail($shop, $chunk) as $detail) {
-                    $this->upsertOrder($shop, $detail);
-                    $count++;
-                }
+            if ($sns) {
+                array_push($allSns, ...$sns);
             }
             $cursor = $page['next_cursor'] ?? '';
         } while (! empty($page['more']));
+
+        if ($allSns) {
+            $allSns = array_values(array_unique($allSns));
+            $deferEscrow = count($allSns) > 10;
+            $listingsCache = $deferEscrow ? MarketplaceListing::where('marketplace_shop_id', $shop->id)->get()->keyBy(fn ($l) => $l->item_id.':'.$l->model_id) : null;
+            $existingMap = $deferEscrow ? Order::where('marketplace_shop_id', $shop->id)->whereIn('external_order_sn', $allSns)->get()->keyBy('external_order_sn') : collect();
+            foreach ($this->fetchOrderDetails($shop, $allSns) as $detail) {
+                $this->upsertOrder($shop, $detail, $deferEscrow, $listingsCache, $existingMap[$detail['order_sn'] ?? ''] ?? null);
+                $count++;
+            }
+        }
 
         // Also poll recent Pengiriman Kilat (bookings) so new reservations appear within 30s instead of waiting for hourly sync.
         try {
@@ -642,11 +845,9 @@ class ShopeeSync
             ->filter(fn ($st, $sn) => ! isset($local[$sn]) || ($st !== null && $local[$sn] !== $st))
             ->keys()->all();
         $count = 0;
-        foreach (array_chunk($refresh, 50) as $chunk) {
-            foreach ($this->api->bookingDetail($shop, $chunk) as $d) {
-                $this->upsertBooking($shop, $d);
-                $count++;
-            }
+        foreach ($this->fetchBookingDetails($shop, $refresh) as $d) {
+            $this->upsertBooking($shop, $d);
+            $count++;
         }
 
         return $count;
@@ -989,6 +1190,19 @@ class ShopeeSync
         return $lines;
     }
 
+    private function applyIncome(Order $order, array $income): void
+    {
+        $order->update([
+            'marketplace_fee' => (int) round(($income['commission_fee'] ?? 0) + ($income['service_fee'] ?? 0) + ($income['seller_transaction_fee'] ?? 0)
+                + ($income['seller_order_processing_fee'] ?? 0) + ($income['order_ams_commission_fee'] ?? 0)),
+            'seller_shipping_fee' => (int) max(0, round(-($income['final_shipping_fee'] ?? 0))),
+            'escrow_amount' => (int) round($income['escrow_amount'] ?? 0),
+            // Only a completed order's income is final; before that Shopee returns an estimate.
+            'escrow_final' => $order->external_status === 'COMPLETED',
+            'fee_breakdown' => self::feeLines($income, (int) $order->subtotal),
+        ]);
+    }
+
     public function fees(MarketplaceShop $shop, Order $order): void
     {
         try {
@@ -999,15 +1213,39 @@ class ShopeeSync
         if (! $income) {
             return;
         }
-        $order->update([
-            'marketplace_fee' => (int) round(($income['commission_fee'] ?? 0) + ($income['service_fee'] ?? 0) + ($income['seller_transaction_fee'] ?? 0)
-                + ($income['seller_order_processing_fee'] ?? 0) + ($income['order_ams_commission_fee'] ?? 0)),
-            'seller_shipping_fee' => (int) max(0, round(-($income['final_shipping_fee'] ?? 0))),
-            'escrow_amount' => (int) round($income['escrow_amount'] ?? 0),
-            // Only a completed order's income is final; before that Shopee returns an estimate.
-            'escrow_final' => $order->external_status === 'COMPLETED',
-            'fee_breakdown' => self::feeLines($income, (int) $order->subtotal),
-        ]);
+        $this->applyIncome($order, $income);
+    }
+
+    /** Fetch escrow details for a collection of orders concurrently and store their fee breakdown. */
+    private function settleOrders(MarketplaceShop $shop, \Illuminate\Support\Collection $orders): int
+    {
+        if ($orders->isEmpty()) {
+            return 0;
+        }
+        if ($orders->count() === 1) {
+            $this->fees($shop, $orders->first());
+
+            return 1;
+        }
+        $byId = $orders->keyBy('id');
+        $specs = $orders->map(fn (Order $o) => [
+            'key' => $o->id, 'shop' => $shop, 'method' => 'GET',
+            'path' => '/api/v2/payment/get_escrow_detail',
+            'data' => ['order_sn' => $o->external_order_sn],
+        ])->values()->all();
+        $updated = 0;
+        foreach ($this->api->poolRequests($specs, false, 6) as $id => $res) {
+            if (! $res['ok']) {
+                continue;
+            }
+            $income = $res['data']['response']['order_income'] ?? null;
+            if ($income && isset($byId[$id])) {
+                $this->applyIncome($byId[$id], $income);
+                $updated++;
+            }
+        }
+
+        return $updated;
     }
 
     /**
@@ -1023,11 +1261,8 @@ class ShopeeSync
             ->whereIn('external_status', self::INCOME_STATUSES)
             ->where(fn ($q) => $q->where('external_status', 'COMPLETED')->orWhereNull('fee_breakdown'))
             ->oldest()->limit($limit)->get();
-        foreach ($orders as $order) {
-            $this->fees($shop, $order);
-        }
 
-        return $orders->count();
+        return $this->settleOrders($shop, $orders);
     }
 
     /** @return int days of ad spend stored */
@@ -1048,13 +1283,20 @@ class ShopeeSync
         $shop->update(['ads_balance' => $this->api->adsBalance($shop), 'ads_balance_at' => now()]);
         $this->adCampaigns($shop, $days);
 
-        // Refresh product info (SKU, name, image, price, stock) for all advertised items right away.
-        $adItemIds = ShopeeAdCampaign::where('marketplace_shop_id', $shop->id)->pluck('item_ids')->flatten()->all();
-        if ($adItemIds) {
-            try {
-                $this->syncItems($shop, $adItemIds);
-            } catch (\Throwable) {
-                // Keep ads sync successful even if one item fetch fails
+        // Refresh product info (SKU, name, image, price, stock) for advertised items that are stale (>6h) or missing.
+        $adItemIds = ShopeeAdCampaign::where('marketplace_shop_id', $shop->id)->pluck('item_ids')->flatten()->map(fn ($id) => (int) $id)->unique()->filter()->values();
+        if ($adItemIds->isNotEmpty()) {
+            $freshIds = MarketplaceListing::where('marketplace_shop_id', $shop->id)
+                ->whereIn('item_id', $adItemIds)
+                ->where('updated_at', '>=', now()->subHours(6))
+                ->pluck('item_id')->map(fn ($id) => (int) $id);
+            $staleIds = $adItemIds->diff($freshIds)->values()->all();
+            if ($staleIds) {
+                try {
+                    $this->syncItems($shop, $staleIds);
+                } catch (\Throwable) {
+                    // Keep ads sync successful even if one item fetch fails
+                }
             }
         }
 
