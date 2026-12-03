@@ -126,6 +126,10 @@ return [
         'push_key' => env('SHOPEE_PUSH_PARTNER_KEY') ?: null, // Live Push Partner Key
         // "go" = chat notifications + auto-replies run in services/cmd/shopee-worker; Laravel skips them so nothing runs twice.
         'chat_worker' => env('SHOPEE_CHAT_WORKER', 'laravel'),
+        // "go" = background AWB print jobs are claimed by services/cmd/awb-print; Laravel only queues them.
+        // "go" = the 30s order polling runs in services/cmd/shopee-worker (ORDERS_EVERY_SECONDS); Laravel only applies the details.
+        'sync_worker' => env('SHOPEE_SYNC_WORKER', 'laravel'),
+        'awb_print_worker' => env('AWB_PRINT_WORKER', 'laravel'),
     ],
 
     // TikTok Shop Open API (also serves Tokopedia shops). App from partner.tiktokshop.com → App & Service.

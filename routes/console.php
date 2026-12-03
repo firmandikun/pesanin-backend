@@ -23,43 +23,80 @@ Artisan::command('billing:renew', function () {
 \Illuminate\Support\Facades\Schedule::command('billing:renew')->dailyAt('07:00');
 
 // Shopee: pull new orders often (push covers real-time when configured), listings and ad spend daily.
-Artisan::command('marketplace:sync {--what=orders}', function () {
-    $sync = new \App\Support\Shopee\ShopeeSync;
-    $shops = \App\Models\MarketplaceShop::where('platform', 'shopee')->where('status', 'active')->where('is_demo', false)->get();
-    foreach ($shops as $shop) {
+if (! function_exists('marketplaceSyncShop')) {
+    function marketplaceSyncShop(\App\Models\MarketplaceShop $shop, string $what, $cmd): void
+    {
         try {
-            match ($this->option('what')) {
-                'products' => $sync->products($shop),
-                'ads' => $sync->ads($shop),
+            match ($what) {
+                'products' => (new \App\Support\Shopee\ShopeeSync)->products($shop),
+                'ads' => (new \App\Support\Shopee\ShopeeSync)->ads($shop),
                 'stats' => (new \App\Support\Shopee\ShopeeProductTools)->syncStats($shop),
-                'recent' => $sync->recent($shop),
-                default => $sync->orders($shop),
+                'recent' => (new \App\Support\Shopee\ShopeeSync)->recent($shop),
+                default => (new \App\Support\Shopee\ShopeeSync)->orders($shop),
             };
         } catch (\Throwable $e) {
             $shop->update(['last_error' => mb_substr($e->getMessage(), 0, 250)]);
-            $this->warn("{$shop->shop_name}: {$e->getMessage()}");
+            $cmd->warn("{$shop->shop_name}: {$e->getMessage()}");
         }
         // New buyer chats → notification, on its own: a failing order sync must not silence chat notifications.
-        if ($this->option('what') === 'recent' && config('services.shopee.chat_worker') !== 'go') {
+        if ($what === 'recent' && config('services.shopee.chat_worker') !== 'go') {
             try {
                 \App\Support\Shopee\ShopeeChatWatch::check($shop);
             } catch (\Throwable $e) {
-                $this->warn("Chat {$shop->shop_name}: {$e->getMessage()}");
+                $cmd->warn("Chat {$shop->shop_name}: {$e->getMessage()}");
             }
         }
     }
-    // Penjaga Iklan: right after fresh ad numbers, alert (and optionally act) on ads below break-even.
-    if ($this->option('what') === 'ads') {
-        foreach ($shops->pluck('user_id')->unique() as $userId) {
+}
+
+// Penjaga Iklan: right after fresh ad numbers, alert (and optionally act) on ads below break-even.
+if (! function_exists('marketplaceAdsGuard')) {
+    function marketplaceAdsGuard(iterable $userIds, $cmd): void
+    {
+        foreach (collect($userIds)->unique() as $userId) {
             try {
                 \App\Support\AdsGuard::check(\App\Models\User::findOrFail($userId));
             } catch (\Throwable $e) {
-                $this->warn("Penjaga iklan user {$userId}: {$e->getMessage()}");
+                $cmd->warn("Penjaga iklan user {$userId}: {$e->getMessage()}");
             }
         }
     }
+}
+
+Artisan::command('marketplace:sync {--what=orders}', function () {
+    $what = $this->option('what');
+    // SHOPEE_SYNC_WORKER=go: services/cmd/shopee-worker runs these per shop in parallel (marketplace:sync-shop).
+    if (config('services.shopee.sync_worker') === 'go' && in_array($what, ['products', 'ads', 'stats'], true)) {
+        $this->info("--what={$what} dijalankan oleh shopee-worker (Go).");
+
+        return;
+    }
+    $shops = \App\Models\MarketplaceShop::where('platform', 'shopee')->where('status', 'active')->where('is_demo', false)->get();
+    foreach ($shops as $shop) {
+        marketplaceSyncShop($shop, $what, $this);
+    }
+    if ($what === 'ads') {
+        marketplaceAdsGuard($shops->pluck('user_id'), $this);
+    }
     $this->info("Toko disinkronkan: {$shops->count()}");
 })->purpose('Sync connected Shopee shops');
+
+// One shop (used by the Go scheduler to run shops in parallel).
+Artisan::command('marketplace:sync-shop {shop} {--what=orders}', function () {
+    $shop = \App\Models\MarketplaceShop::where('platform', 'shopee')->where('status', 'active')->where('is_demo', false)->find($this->argument('shop'));
+    if (! $shop) {
+        $this->warn('Toko tidak aktif.');
+
+        return 1;
+    }
+    marketplaceSyncShop($shop, $this->option('what'), $this);
+    $this->info('ok');
+})->purpose('Sync one Shopee shop');
+
+// Penjaga Iklan once per user, after the Go scheduler finished the ads sync of every shop.
+Artisan::command('marketplace:ads-guard', function () {
+    marketplaceAdsGuard(\App\Models\MarketplaceShop::where('platform', 'shopee')->where('status', 'active')->where('is_demo', false)->pluck('user_id'), $this);
+})->purpose('Run Penjaga Iklan for every seller with a Shopee shop');
 
 // Near real time: orders changed in the last 5 minutes, every 30s (needs `php artisan schedule:work`).
 \Illuminate\Support\Facades\Schedule::command('marketplace:sync --what=recent')->everyThirtySeconds()->withoutOverlapping();

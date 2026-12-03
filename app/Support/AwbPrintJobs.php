@@ -30,6 +30,9 @@ class AwbPrintJobs
         $job->user_id = $user->id;
         $job->save();
 
+        if (config('services.shopee.awb_print_worker') === 'go') {
+            return $job->fresh(); // services/cmd/awb-print picks it up
+        }
         $php = (new PhpExecutableFinder)->find(false);
         if ($php && function_exists('exec') && ! app()->runningUnitTests()) {
             // Detached: thousands of labels take minutes, far longer than a web request may run.

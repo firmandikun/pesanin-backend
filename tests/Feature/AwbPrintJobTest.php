@@ -101,6 +101,17 @@ class AwbPrintJobTest extends TestCase
         $this->assertSame('failed', AwbPrintJobs::start($this->seller, 'new')->status);
     }
 
+    public function test_go_worker_mode_only_queues_the_job(): void
+    {
+        config(['services.shopee.awb_print_worker' => 'go']);
+        Sanctum::actingAs($this->seller);
+        $ids = $this->orders(2);
+        $job = $this->postJson('/api/labels/shopee/print-jobs', ['scope' => 'selected', 'order_ids' => $ids])->assertCreated()->json();
+        $this->assertSame('queued', $job['status']);
+        $this->assertSame([], $this->calls);
+        $this->assertNull(Order::find($ids[0])->awb_printed_at);
+    }
+
     public function test_one_job_at_a_time_and_prune(): void
     {
         $ids = $this->orders(1);

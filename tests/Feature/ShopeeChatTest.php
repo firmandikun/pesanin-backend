@@ -61,6 +61,35 @@ class ShopeeChatTest extends TestCase
         Http::assertSent(fn ($req) => str_contains($req->url(), 'send_message') && $req['to_id'] === 501 && $req['content']['text'] === 'Ready kak');
     }
 
+    public function test_product_message_shows_a_product_card(): void
+    {
+        \App\Models\MarketplaceListing::create(['user_id' => $this->shop->user_id, 'marketplace_shop_id' => $this->shop->id, 'item_id' => 9001, 'model_id' => 1,
+            'name' => 'Lampu LED 12V', 'price' => 25000, 'stock' => 5, 'status' => 'NORMAL', 'image' => 'https://cf.shopee.co.id/file/abc']);
+        \App\Models\MarketplaceListing::create(['user_id' => $this->shop->user_id, 'marketplace_shop_id' => $this->shop->id, 'item_id' => 9001, 'model_id' => 2,
+            'name' => 'Lampu LED 12V', 'price' => 20000, 'stock' => 5, 'status' => 'NORMAL']);
+        Http::fake([
+            '*get_message*' => Http::response(['response' => ['messages' => [
+                ['message_id' => '1', 'from_shop_id' => 0, 'from_id' => 501, 'message_type' => 'item', 'content' => ['shop_id' => 777, 'item_id' => 9001], 'created_timestamp' => 1794000000],
+                ['message_id' => '2', 'from_shop_id' => 0, 'from_id' => 501, 'message_type' => 'item', 'content' => ['shop_id' => 777, 'item_id' => 9002], 'created_timestamp' => 1794000050],
+                ['message_id' => '3', 'from_shop_id' => 0, 'from_id' => 501, 'message_type' => 'text', 'content' => ['text' => 'bisa berkedip?'], 'created_timestamp' => 1794000100],
+            ]]]),
+            '*get_item_base_info*' => Http::response(['response' => ['item_list' => [
+                ['item_id' => 9002, 'item_name' => 'Kabel Sein', 'price_info' => [['current_price' => 15000]], 'image' => ['image_url_list' => ['https://cf.shopee.co.id/file/def']]],
+            ]]]),
+            '*' => Http::response(['response' => []]),
+        ]);
+
+        $msgs = $this->getJson("/api/chat/shopee/{$this->shop->id}/11")->assertOk()->json('messages');
+
+        $this->assertSame('Lampu LED 12V', $msgs[0]['product']['name']);
+        $this->assertSame(20000, $msgs[0]['product']['price']);
+        $this->assertSame('https://cf.shopee.co.id/file/abc', $msgs[0]['product']['image']);
+        $this->assertSame('https://shopee.co.id/product/777/9001', $msgs[0]['product']['url']);
+        $this->assertSame('', $msgs[0]['text']);
+        $this->assertSame('Kabel Sein', $msgs[1]['product']['name'], 'not in listings: read from Shopee');
+        $this->assertNull($msgs[2]['product']);
+    }
+
     public function test_reports_unavailable_when_shopee_refuses(): void
     {
         Http::fake(['*' => Http::response(['error' => 'error_permission', 'message' => 'No permission'], 403)]);

@@ -77,6 +77,46 @@ class ShopeePushQueueTest extends TestCase
         $this->assertSame(1, $this->detailCalls(), 'each event is applied once');
     }
 
+    public function test_go_sync_detail_is_applied_without_api_call(): void
+    {
+        $shop = $this->shop();
+        Http::fake(['*' => Http::response(['response' => ['order_list' => [], 'booking_list' => [], 'more' => false]])]);
+        $detail = ['order_sn' => 'GO1', 'order_status' => 'READY_TO_SHIP', 'create_time' => now()->timestamp, 'update_time' => now()->timestamp,
+            'buyer_username' => 'budi', 'total_amount' => 50000, 'item_list' => [['item_id' => 1, 'model_id' => 0, 'item_name' => 'Kaos', 'model_quantity_purchased' => 1, 'model_discounted_price' => 50000]]];
+        MarketplaceEvent::create(['platform' => 'shopee', 'shop_id' => 5550001, 'code' => 1000, 'payload' => ['shop_id' => 5550001, 'code' => 1000, 'data' => ['ordersn' => 'GO1'], 'detail' => $detail]]);
+
+        $this->artisan('shopee:push-process --seconds=5')->assertSuccessful();
+
+        $this->assertSame('READY_TO_SHIP', \App\Models\Order::where('marketplace_shop_id', $shop->id)->where('external_order_sn', 'GO1')->value('external_status'));
+        $this->assertSame(0, $this->detailCalls());
+    }
+
+    public function test_recent_skips_orders_when_go_worker_polls_them(): void
+    {
+        $shop = $this->shop();
+        config(['services.shopee.sync_worker' => 'go']);
+        Http::fake(['*' => Http::response(['response' => ['order_list' => [], 'booking_list' => [], 'more' => false]])]);
+        (new \App\Support\Shopee\ShopeeSync)->recent($shop);
+        $this->assertCount(0, Http::recorded());
+
+        // Hourly: a shop synced before only gets bookings/returns/settle here; first sync stays fully in Laravel.
+        $shop->update(['orders_synced_at' => now()->subHour()]);
+        (new \App\Support\Shopee\ShopeeSync)->orders($shop->fresh());
+        $this->assertFalse(collect(Http::recorded())->contains(fn ($r) => str_contains($r[0]->url(), '/order/get_order_list')));
+        $this->assertTrue(collect(Http::recorded())->contains(fn ($r) => str_contains($r[0]->url(), '/order/get_booking_list')));
+    }
+
+    public function test_go_sync_booking_detail_is_applied(): void
+    {
+        $shop = $this->shop();
+        Http::fake(['*' => Http::response(['response' => []])]);
+        MarketplaceEvent::create(['platform' => 'shopee', 'shop_id' => 5550001, 'code' => 1000, 'payload' => ['shop_id' => 5550001, 'code' => 1000, 'data' => ['booking_sn' => 'BK9'],
+            'booking_detail' => ['booking_sn' => 'BK9', 'booking_status' => 'READY_TO_SHIP', 'item_list' => [['item_id' => 1, 'item_name' => 'Kaos', 'model_quantity' => 2]]]]]);
+        $this->artisan('shopee:push-process --seconds=5')->assertSuccessful();
+        $this->assertSame('READY_TO_SHIP', \App\Models\ShopeeBooking::where('marketplace_shop_id', $shop->id)->where('booking_sn', 'BK9')->value('booking_status'));
+        $this->assertFalse(collect(Http::recorded())->contains(fn ($r) => str_contains($r[0]->url(), 'get_booking_detail')));
+    }
+
     public function test_failure_is_recorded_and_not_retried(): void
     {
         $this->shop();

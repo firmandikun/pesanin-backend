@@ -28,8 +28,19 @@ class ShopeePush
             $orderSn = $payload['data']['ordersn'] ?? $payload['data']['order_sn'] ?? null;
             $bookingSn = $payload['data']['booking_sn'] ?? $payload['data']['bookingsn'] ?? null;
             foreach ($shops as $shop) {
-                if ($bookingSn) {
+                if ($bookingSn && ! isset($payload['booking_detail'])) {
                     (new ShopeeSync)->booking($shop, (string) $bookingSn);
+                }
+                // Go order sync (services/cmd/shopee-worker) already fetched the detail: apply it without another API call.
+                if (is_array($payload['detail'] ?? null) && ! empty($payload['detail']['order_sn'])) {
+                    (new ShopeeSync)->upsertOrder($shop, $payload['detail'], (bool) ($payload['defer_escrow'] ?? false));
+
+                    continue;
+                }
+                if (is_array($payload['booking_detail'] ?? null) && ! empty($payload['booking_detail']['booking_sn'])) {
+                    (new ShopeeSync)->upsertBooking($shop, $payload['booking_detail']);
+
+                    continue;
                 }
                 match ((int) $event->code) {
                     // 3 = order status update, 4 = tracking number update

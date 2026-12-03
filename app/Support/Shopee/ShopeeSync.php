@@ -258,20 +258,22 @@ class ShopeeSync
         $count = 0;
         $end = now();
         $first = ! $shop->orders_synced_at;
+        if (! $first && config('services.shopee.sync_worker') === 'go') {
+            // services/cmd/shopee-worker (HOURLY_EVERY_MINUTES) pulls updated orders and reconciles the open tabs and
+            // moves orders_synced_at; bookings, returns and escrow settlement stay here.
+            $this->extras($shop);
+            $shop->update(['last_error' => null]);
+            $this->settle($shop);
+
+            return 0;
+        }
         $start = $first ? now()->subDays($days) : $shop->orders_synced_at->copy()->subHour();
         for ($from = $start->copy(); $from < $end; $from->addDays(15)) {
             $to = $from->copy()->addDays(15)->min($end);
             $count += $this->pull($shop, $from->timestamp, $to->timestamp, $first ? 'create_time' : 'update_time', deferEscrow: true);
         }
         $count += $this->reconcileOpen($shop);
-        // Bookings and returns are optional modules; never fail the order sync for them.
-        foreach (['bookings', 'returns'] as $extra) {
-            try {
-                $this->{$extra}($shop);
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning("Shopee {$extra} {$shop->id}: {$e->getMessage()}");
-            }
-        }
+        $this->extras($shop);
         $update = ['orders_synced_at' => $end, 'last_error' => null];
         if ($first) {
             $update['orders_backfilled_from'] = $start->toDateString();
@@ -280,6 +282,18 @@ class ShopeeSync
         $this->settle($shop);
 
         return $count;
+    }
+
+    /** Bookings and returns are optional modules; never fail the order sync for them. */
+    private function extras(MarketplaceShop $shop): void
+    {
+        foreach (['bookings', 'returns'] as $extra) {
+            try {
+                $this->{$extra}($shop);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning("Shopee {$extra} {$shop->id}: {$e->getMessage()}");
+            }
+        }
     }
 
     /**
@@ -783,6 +797,9 @@ class ShopeeSync
     public function recent(MarketplaceShop $shop, int $minutes = 5): int
     {
         $count = 0;
+        if (config('services.shopee.sync_worker') === 'go') {
+            return 0; // orders and bookings are polled by services/cmd/shopee-worker, applied by shopee:push-process
+        }
         $from = now()->subMinutes($minutes)->timestamp;
         $to = now()->timestamp;
         $cursor = '';

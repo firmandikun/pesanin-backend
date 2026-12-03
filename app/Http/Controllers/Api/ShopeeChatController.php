@@ -124,6 +124,7 @@ class ShopeeChatController extends Controller
         ] + self::media($m['message_type'] ?? 'text', (array) ($m['content'] ?? [])) + [
             'at' => self::time($m['created_timestamp'] ?? null),
             'order_sn' => self::orderSn((array) ($m['content'] ?? [])),
+            'item_id' => in_array($m['message_type'] ?? '', ['item', 'product', 'item_list'], true) ? self::itemId((array) ($m['content'] ?? [])) : null,
             'buyer' => ! ((int) ($m['from_shop_id'] ?? 0) === (int) $shop->shop_id) && (int) ($m['from_id'] ?? 0) > 0,
         ])
             // A message is a chat bubble when it is a known kind or the buyer wrote it (e.g. an order card + question).
@@ -151,7 +152,14 @@ class ShopeeChatController extends Controller
         // Order cards: the Pesanin order behind each order number, so the bubble can show and open it.
         $sns = $messages->pluck('order_sn')->filter()->unique()->values()->all();
         $orders = $sns ? \App\Models\Order::where('user_id', $request->user()->id)->where('channel', 'shopee')->whereIn('external_order_sn', $sns)->get()->keyBy('external_order_sn') : collect();
-        $messages = $messages->map(function ($m) use ($orders) {
+        // Product cards: Shopee only sends the item id; name, photo and price come from the shop's listings.
+        $products = self::products($shop, $messages->pluck('item_id')->filter()->unique()->values()->all());
+        $messages = $messages->map(function ($m) use ($orders, $products) {
+            $m['product'] = $m['item_id'] ? ($products[$m['item_id']] ?? null) : null;
+            if ($m['product'] && $m['text'] === '[Produk]') {
+                $m['text'] = ''; // the card says it
+            }
+            unset($m['item_id']);
             $o = $m['order_sn'] ? ($orders[$m['order_sn']] ?? null) : null;
             $item = $o ? (collect($o->items ?? [])->first() ?? []) : [];
 
@@ -278,6 +286,60 @@ class ShopeeChatController extends Controller
             ->first(fn ($v) => is_string($v) && $v !== '');
 
         return $v ?: null;
+    }
+
+    /** Item id of a product card (item / product / first of item_list). */
+    public static function itemId(array $c): ?int
+    {
+        $v = collect(['item_id', 'item.item_id', 'item_info.item_id', 'product.item_id', 'itemid', 'item_list.0.item_id', 'item_id_list.0'])
+            ->map(fn ($k) => data_get($c, $k))->first(fn ($v) => is_numeric($v) && (int) $v > 0);
+
+        return $v ? (int) $v : null;
+    }
+
+    /**
+     * Card data per item id, in the shape the inbox shows for Toko Online questions:
+     * local listings first, Shopee get_item_base_info for the rest (cached a day).
+     * @return array<int, array{slug: string, name: string, variant: null, price: int, image: ?string, url: string}>
+     */
+    public static function products(MarketplaceShop $shop, array $itemIds): array
+    {
+        if (! $itemIds) {
+            return [];
+        }
+        $url = fn ($id) => "https://shopee.co.id/product/{$shop->shop_id}/{$id}";
+        $out = [];
+        \App\Models\MarketplaceListing::where('marketplace_shop_id', $shop->id)->whereIn('item_id', $itemIds)->orderBy('model_id')->get()
+            ->groupBy('item_id')->each(function ($rows, $id) use (&$out, $url) {
+                $l = $rows->first();
+                $prices = $rows->pluck('price')->filter();
+                $out[(int) $id] = ['slug' => (string) $id, 'name' => $l->name, 'variant' => null, 'price' => (int) ($prices->min() ?? $l->price), 'image' => $l->image, 'url' => $url($id)];
+            });
+        $missing = array_values(array_diff($itemIds, array_keys($out)));
+        foreach ($missing as $i => $id) {
+            if ($hit = \Illuminate\Support\Facades\Cache::get("shopee:chat-item:{$shop->id}:{$id}")) {
+                $out[$id] = $hit;
+                unset($missing[$i]);
+            }
+        }
+        if ($missing) {
+            try {
+                foreach ((new ShopeeClient)->itemBaseInfo($shop, array_slice(array_values($missing), 0, 50)) as $it) {
+                    $id = (int) ($it['item_id'] ?? 0);
+                    if (! $id) {
+                        continue;
+                    }
+                    $card = ['slug' => (string) $id, 'name' => (string) ($it['item_name'] ?? 'Produk Shopee'), 'variant' => null,
+                        'price' => (int) round($it['price_info'][0]['current_price'] ?? 0), 'image' => $it['image']['image_url_list'][0] ?? null, 'url' => $url($id)];
+                    \Illuminate\Support\Facades\Cache::put("shopee:chat-item:{$shop->id}:{$id}", $card, now()->addDay());
+                    $out[$id] = $card;
+                }
+            } catch (Throwable) {
+                // Card without details is still shown as "[Produk]".
+            }
+        }
+
+        return $out;
     }
 
     /** Readable text inside any content shape (notices keep it under different keys). */
