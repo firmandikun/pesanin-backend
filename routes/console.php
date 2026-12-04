@@ -611,3 +611,8 @@ Artisan::command('tiktok:check {shop? : marketplace_shops.id (default: latest Ti
 
     return $fail ? 1 : 0;
 })->purpose('Smoke-test the TikTok Shop Open API for a connected shop (read-only)');
+
+// Antrean "media" (unggah foto/video ke Shopee, Deskripsi AI dari halaman Tambah Produk): dijalankan scheduler,
+// jadi tidak perlu proses worker terpisah. Worker berhenti saat antrean kosong; tiap 15 detik dicek lagi.
+\Illuminate\Support\Facades\Schedule::command('queue:work --queue=media --stop-when-empty --max-time=240 --timeout=540 --tries=1 --sleep=1')
+    ->everyFifteenSeconds()->withoutOverlapping(10)->runInBackground();

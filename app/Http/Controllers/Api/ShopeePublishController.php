@@ -159,24 +159,30 @@ class ShopeePublishController extends Controller
         return collect($out)->map(fn ($i) => $i + ['url' => $this->imageUrl($i['id'])]);
     }
 
-    /** Deskripsi AI (Gemini milik penjual): tulis ulang/lengkapi deskripsi produk ala Shopee. */
-    public function aiDescription(Request $request)
+    /** Mulai pekerjaan berat di antrean (foto dari link, video dari link, Deskripsi AI); halaman menanyakan statusnya. */
+    public function startJob(Request $request)
     {
-        $d = $request->validate(['name' => 'required|string|min:3|max:255', 'description' => 'nullable|string|max:5000', 'category' => 'nullable|string|max:500', 'specs' => 'nullable|string|max:2000', 'variants' => 'nullable|string|max:1000']);
-        $key = \App\Support\Ai\Gemini::key($request->user());
-        abort_unless($key, 422, 'API Key Gemini belum terhubung. Atur di Pengaturan → Integrasi.');
-        $prompt = "Kamu copywriter marketplace Shopee Indonesia. Tulis deskripsi produk dalam Bahasa Indonesia yang jelas, jujur, dan mudah dibaca di HP.\n"
-            ."Aturan: 400–1500 karakter, teks polos tanpa markdown/emoji berlebihan/HTML, tanpa link, tanpa nomor HP, tanpa menyebut toko/marketplace lain, jangan mengarang klaim (garansi, sertifikat, bahan) yang tidak ada di data. "
-            ."Struktur: 1–2 kalimat pembuka manfaat, lalu daftar keunggulan dengan tanda '-', lalu Spesifikasi, Variasi (jika ada), Isi Paket, dan catatan singkat (warna bisa sedikit berbeda karena layar).\n"
-            ."Nama produk: {$d['name']}\nKategori: ".($d['category'] ?? '-')."\nSpesifikasi: ".($d['specs'] ?? '-')."\nVariasi: ".($d['variants'] ?? '-')."\nDeskripsi lama (boleh ditulis ulang, ambil faktanya saja):\n".mb_substr($d['description'] ?? '', 0, 3000)
-            ."\n\nBalas JSON: {\"description\": \"...\"}";
-        try {
-            $out = \App\Support\Ai\Gemini::json($key, $prompt, ['description'], 0.6);
-        } catch (Throwable $e) {
-            abort(422, \App\Support\Ai\Gemini::friendly($e->getMessage()));
+        $d = $request->validate([
+            'kind' => 'required|in:images,video,ai',
+            'urls' => 'required_if:kind,images|array|max:30', 'urls.*' => 'url|max:1000',
+            'url' => 'required_if:kind,video|url|max:1000', 'shop_id' => 'nullable|integer',
+            'name' => 'required_if:kind,ai|nullable|string|min:3|max:255', 'description' => 'nullable|string|max:5000',
+            'category' => 'nullable|string|max:500', 'specs' => 'nullable|string|max:2000', 'variants' => 'nullable|string|max:1000',
+        ]);
+        if ($d['kind'] === 'ai') {
+            abort_unless(\App\Support\Ai\Gemini::key($request->user()), 422, 'API Key Gemini belum terhubung. Atur di Pengaturan → Integrasi.');
         }
+        $payload = collect($d)->except('kind')->all();
 
-        return ['description' => mb_substr(trim((string) $out['description']), 0, 3000)];
+        return response()->json(\App\Support\Shopee\MediaJobs::start($request->user(), $d['kind'], $payload), 202);
+    }
+
+    public function jobStatus(Request $request, string $job)
+    {
+        $s = \App\Support\Shopee\MediaJobs::status($request->user(), $job);
+        abort_unless($s, 404, 'Proses tidak ditemukan atau sudah kedaluwarsa.');
+
+        return $s;
     }
 
     /** Video: init → upload every part → complete/transcode → video_upload_id. */
