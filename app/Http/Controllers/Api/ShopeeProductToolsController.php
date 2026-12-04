@@ -28,6 +28,24 @@ class ShopeeProductToolsController extends Controller
         }
     }
 
+    /**
+     * Studio Foto: ambil foto produk milik toko sendiri dari CDN Shopee lewat server,
+     * supaya browser bisa mengolahnya di canvas (CDN Shopee tidak mengirim header CORS).
+     */
+    public function image(Request $request, int $listing)
+    {
+        $l = \App\Models\MarketplaceListing::where('user_id', $request->user()->id)->findOrFail($listing);
+        abort_unless($l->image, 404, 'Produk ini belum punya foto.');
+        $host = (string) parse_url($l->image, PHP_URL_HOST);
+        abort_unless(preg_match('/(^|\.)(susercontent\.com|shopee\.[a-z.]+|shopeemobile\.com)$/i', $host), 422, 'Sumber foto tidak didukung.');
+        $res = \Illuminate\Support\Facades\Http::timeout(15)->get($l->image);
+        abort_unless($res->successful(), 502, 'Foto tidak bisa diambil dari Shopee.');
+        $type = $res->header('Content-Type') ?: 'image/jpeg';
+        abort_unless(str_starts_with($type, 'image/'), 502, 'Respons Shopee bukan gambar.');
+
+        return response($res->body(), 200, ['Content-Type' => $type, 'Cache-Control' => 'private, max-age=86400']);
+    }
+
     /** Boost setup of every shop. */
     public function boostIndex(Request $request)
     {

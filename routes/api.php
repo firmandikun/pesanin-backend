@@ -250,6 +250,7 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
     Route::get('/marketplace/publish/categories/{category}', [\App\Http\Controllers\Api\ShopeePublishController::class, 'category'])->whereNumber('category');
     Route::get('/marketplace/publish/recommend', [\App\Http\Controllers\Api\ShopeePublishController::class, 'recommend'])->middleware('throttle:60,1');
     Route::get('/marketplace/publish/shops', [\App\Http\Controllers\Api\ShopeePublishController::class, 'shops']);
+    Route::get('/marketplace/publish/image-proxy', [\App\Http\Controllers\Api\ShopeePublishController::class, 'imageProxy'])->middleware('throttle:120,1');
     Route::post('/marketplace/publish/images', [\App\Http\Controllers\Api\ShopeePublishController::class, 'images'])->middleware('throttle:30,1');
     Route::post('/marketplace/publish/video', [\App\Http\Controllers\Api\ShopeePublishController::class, 'video'])->middleware('throttle:10,1');
     Route::get('/marketplace/publish/{shop}/items/{item}/source', [\App\Http\Controllers\Api\ShopeePublishController::class, 'source'])->whereNumber('item')->middleware('throttle:60,1');
@@ -320,6 +321,7 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
         Route::delete('/variations/{shop}/{item}/models/{model}', 'deleteModel')->whereNumber(['shop', 'item', 'model'])->middleware('throttle:30,1');
         Route::delete('/items/{shop}/{item}', 'deleteItem')->whereNumber(['shop', 'item'])->middleware('throttle:20,1');
         Route::get('/item-promotions/{shop}', 'itemPromotions')->whereNumber('shop')->middleware('throttle:30,1');
+        Route::get('/{listing}/image', 'image')->whereNumber('listing')->middleware('throttle:300,1');
     });
     Route::put('/marketplace/listings/{listing}/link', [MarketplaceController::class, 'link']);
     Route::put('/marketplace/listings/{listing}/stock', [MarketplaceController::class, 'stock']);

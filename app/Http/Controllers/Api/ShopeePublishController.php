@@ -108,6 +108,20 @@ class ShopeePublishController extends Controller
         });
     }
 
+    /** Editor foto: ambil foto dari CDN Shopee lewat server supaya bisa diolah di canvas browser (CDN tidak mengirim header CORS). */
+    public function imageProxy(Request $request)
+    {
+        $url = (string) $request->query('url');
+        $host = (string) parse_url($url, PHP_URL_HOST);
+        abort_unless(str_starts_with($url, 'https://') && preg_match('/(^|\.)(susercontent\.com|shopee\.[a-z.]+|shopeemobile\.com)$/i', $host), 422, 'Sumber foto tidak didukung.');
+        $res = Http::timeout(15)->get($url);
+        abort_unless($res->successful(), 502, 'Foto tidak bisa diambil dari Shopee.');
+        $type = (string) ($res->header('Content-Type') ?: 'image/jpeg');
+        abort_unless(str_starts_with($type, 'image/'), 502, 'Respons bukan gambar.');
+
+        return response($res->body(), 200, ['Content-Type' => $type, 'Cache-Control' => 'private, max-age=86400']);
+    }
+
     /** Images: uploaded files and/or existing product image URLs → Shopee image_ids. */
     public function images(Request $request)
     {
