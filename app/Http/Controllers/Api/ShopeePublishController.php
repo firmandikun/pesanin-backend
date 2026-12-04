@@ -113,6 +113,14 @@ class ShopeePublishController extends Controller
     {
         $url = (string) $request->query('url');
         $host = (string) parse_url($url, PHP_URL_HOST);
+        // Foto yang sudah diunggah ke Pesanin (/storage/...): baca dari disk.
+        $path = (string) parse_url($url, PHP_URL_PATH);
+        if (str_starts_with($path, '/storage/') && in_array($host, [parse_url(config('app.url'), PHP_URL_HOST), $request->getHost(), 'localhost', '127.0.0.1'], true)) {
+            $rel = rawurldecode(substr($path, strlen('/storage/')));
+            abort_if(str_contains($rel, '..') || ! \Illuminate\Support\Facades\Storage::disk('public')->exists($rel), 404, 'Foto tidak ditemukan.');
+
+            return response(\Illuminate\Support\Facades\Storage::disk('public')->get($rel), 200, ['Content-Type' => \Illuminate\Support\Facades\Storage::disk('public')->mimeType($rel) ?: 'image/jpeg', 'Cache-Control' => 'private, max-age=86400']);
+        }
         abort_unless(str_starts_with($url, 'https://') && preg_match('/(^|\.)(susercontent\.com|shopee\.[a-z.]+|shopeemobile\.com)$/i', $host), 422, 'Sumber foto tidak didukung.');
         $res = Http::timeout(15)->get($url);
         abort_unless($res->successful(), 502, 'Foto tidak bisa diambil dari Shopee.');
@@ -133,9 +141,16 @@ class ShopeePublishController extends Controller
                 $out[] = ['id' => $api->uploadImage($f->get(), $f->getClientOriginalName()), 'name' => $f->getClientOriginalName()];
             }
             foreach ($request->input('urls', []) as $url) {
-                $res = Http::timeout(20)->get($url);
-                abort_unless($res->successful(), 422, "Gambar tidak bisa diambil: {$url}");
-                $out[] = ['id' => $api->uploadImage($res->body(), basename(parse_url($url, PHP_URL_PATH)) ?: 'image.jpg'), 'name' => basename($url)];
+                // File milik Pesanin sendiri (/storage/...) dibaca langsung dari disk: server lokal satu proses bisa macet kalau memanggil dirinya sendiri.
+                $path = (string) parse_url($url, PHP_URL_PATH);
+                $local = str_starts_with($path, '/storage/') && in_array(parse_url($url, PHP_URL_HOST), [parse_url(config('app.url'), PHP_URL_HOST), $request->getHost(), 'localhost', '127.0.0.1'], true)
+                    && ! str_contains($path, '..') ? \Illuminate\Support\Facades\Storage::disk('public')->get(rawurldecode(substr($path, strlen('/storage/')))) : null;
+                if ($local === null) {
+                    $res = Http::timeout(20)->get($url);
+                    abort_unless($res->successful(), 422, "Gambar tidak bisa diambil: {$url}");
+                    $local = $res->body();
+                }
+                $out[] = ['id' => $api->uploadImage($local, basename($path) ?: 'image.jpg'), 'name' => basename($url)];
             }
         } catch (ShopeeException $e) {
             abort(422, 'Upload gambar ke Shopee gagal: '.$e->getMessage());
@@ -144,15 +159,49 @@ class ShopeePublishController extends Controller
         return collect($out)->map(fn ($i) => $i + ['url' => $this->imageUrl($i['id'])]);
     }
 
+    /** Deskripsi AI (Gemini milik penjual): tulis ulang/lengkapi deskripsi produk ala Shopee. */
+    public function aiDescription(Request $request)
+    {
+        $d = $request->validate(['name' => 'required|string|min:3|max:255', 'description' => 'nullable|string|max:5000', 'category' => 'nullable|string|max:500', 'specs' => 'nullable|string|max:2000', 'variants' => 'nullable|string|max:1000']);
+        $key = \App\Support\Ai\Gemini::key($request->user());
+        abort_unless($key, 422, 'API Key Gemini belum terhubung. Atur di Pengaturan → Integrasi.');
+        $prompt = "Kamu copywriter marketplace Shopee Indonesia. Tulis deskripsi produk dalam Bahasa Indonesia yang jelas, jujur, dan mudah dibaca di HP.\n"
+            ."Aturan: 400–1500 karakter, teks polos tanpa markdown/emoji berlebihan/HTML, tanpa link, tanpa nomor HP, tanpa menyebut toko/marketplace lain, jangan mengarang klaim (garansi, sertifikat, bahan) yang tidak ada di data. "
+            ."Struktur: 1–2 kalimat pembuka manfaat, lalu daftar keunggulan dengan tanda '-', lalu Spesifikasi, Variasi (jika ada), Isi Paket, dan catatan singkat (warna bisa sedikit berbeda karena layar).\n"
+            ."Nama produk: {$d['name']}\nKategori: ".($d['category'] ?? '-')."\nSpesifikasi: ".($d['specs'] ?? '-')."\nVariasi: ".($d['variants'] ?? '-')."\nDeskripsi lama (boleh ditulis ulang, ambil faktanya saja):\n".mb_substr($d['description'] ?? '', 0, 3000)
+            ."\n\nBalas JSON: {\"description\": \"...\"}";
+        try {
+            $out = \App\Support\Ai\Gemini::json($key, $prompt, ['description'], 0.6);
+        } catch (Throwable $e) {
+            abort(422, \App\Support\Ai\Gemini::friendly($e->getMessage()));
+        }
+
+        return ['description' => mb_substr(trim((string) $out['description']), 0, 3000)];
+    }
+
     /** Video: init → upload every part → complete/transcode → video_upload_id. */
     public function video(Request $request)
     {
         $request->validate([
-            'file' => 'required|file|max:30720',
+            'file' => 'required_without:url|file|max:30720',
+            'url' => 'required_without:file|url|max:1000',
         ], [
             'file.max' => 'Ukuran video maksimal 30 MB.',
         ]);
-        $file = $request->file('file');
+        // Dari Kotak Koleksi: video produk sumber (CDN Shopee) diunduh server, lalu diunggah ke Shopee.
+        if (! $request->hasFile('file')) {
+            $url = (string) $request->input('url');
+            $host = (string) parse_url($url, PHP_URL_HOST);
+            abort_unless(str_starts_with($url, 'https://') && preg_match('/(^|\.)(susercontent\.com|shopee\.[a-z.]+|shopeemobile\.com|shopee\.tv|vod\.[a-z0-9.-]+)$/i', $host), 422, 'Sumber video tidak didukung.');
+            $res = Http::timeout(60)->get($url);
+            abort_unless($res->successful(), 422, 'Video sumber tidak bisa diambil.');
+            abort_if(strlen($res->body()) > 30 * 1024 * 1024, 422, 'Video sumber lebih dari 30 MB.');
+            $tmp = tempnam(sys_get_temp_dir(), 'vid').'.mp4';
+            file_put_contents($tmp, $res->body());
+            $file = new \Illuminate\Http\UploadedFile($tmp, 'video-produk.mp4', 'video/mp4', null, true);
+        } else {
+            $file = $request->file('file');
+        }
         abort_unless(in_array(strtolower($file->getClientOriginalExtension()), ['mp4', 'mov', 'm4v'], true), 422, 'Video harus berformat MP4, MOV, atau M4V.');
         $shop = $request->user()->marketplaceShops()
             ->where('platform', 'shopee')
@@ -224,6 +273,7 @@ class ShopeePublishController extends Controller
             'dangerous' => 'nullable|boolean',
             'pre_order' => 'nullable|boolean',
             'days_to_ship' => 'nullable|integer|min:1|max:90',
+            'max_purchase' => 'nullable|integer|min:1|max:999999', // Maks. Jumlah Pembelian per pesanan; kosong = tanpa batas
             'wholesale' => 'nullable|array|max:5',
             'wholesale.*.min' => 'required|integer|min:2',
             'wholesale.*.max' => 'required|integer|gte:wholesale.*.min',
@@ -297,6 +347,7 @@ class ShopeePublishController extends Controller
                 'pre_order' => ['is_pre_order' => (bool) ($d['pre_order'] ?? false)] + (isset($d['days_to_ship']) ? ['days_to_ship' => $d['days_to_ship']] : []),
                 'wholesale' => ! empty($d['wholesale'])
                     ? collect($d['wholesale'])->map(fn ($w) => ['min_count' => $w['min'], 'max_count' => $w['max'], 'unit_price' => $w['price']])->all() : null,
+                'purchase_limit_info' => ! empty($d['max_purchase']) ? ['min_purchase_limit' => 1, 'max_purchase_limit' => ['purchase_limit' => (int) $d['max_purchase']]] : null,
                 'image' => ['image_id_list' => array_values($d['image_ids'])],
                 'video_upload_id' => ! empty($d['video_upload_id']) ? [$d['video_upload_id']] : null,
                 'brand' => ['brand_id' => (int) ($d['brand_id'] ?? 0), 'original_brand_name' => $d['brand_name'] ?? 'NoBrand'],
