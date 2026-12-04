@@ -274,6 +274,7 @@ class ShopeePublishController extends Controller
             'pre_order' => 'nullable|boolean',
             'days_to_ship' => 'nullable|integer|min:1|max:90',
             'max_purchase' => 'nullable|integer|min:1|max:999999', // Maks. Jumlah Pembelian per pesanan; kosong = tanpa batas
+            'min_purchase' => 'nullable|integer|min:1|max:999999', // Min. Jumlah Pembelian per pesanan (default 1)
             'wholesale' => 'nullable|array|max:5',
             'wholesale.*.min' => 'required|integer|min:2',
             'wholesale.*.max' => 'required|integer|gte:wholesale.*.min',
@@ -347,7 +348,8 @@ class ShopeePublishController extends Controller
                 'pre_order' => ['is_pre_order' => (bool) ($d['pre_order'] ?? false)] + (isset($d['days_to_ship']) ? ['days_to_ship' => $d['days_to_ship']] : []),
                 'wholesale' => ! empty($d['wholesale'])
                     ? collect($d['wholesale'])->map(fn ($w) => ['min_count' => $w['min'], 'max_count' => $w['max'], 'unit_price' => $w['price']])->all() : null,
-                'purchase_limit_info' => ! empty($d['max_purchase']) ? ['min_purchase_limit' => 1, 'max_purchase_limit' => ['purchase_limit' => (int) $d['max_purchase']]] : null,
+                'purchase_limit_info' => (! empty($d['max_purchase']) || ($d['min_purchase'] ?? 1) > 1)
+                    ? ['min_purchase_limit' => (int) ($d['min_purchase'] ?? 1)] + (! empty($d['max_purchase']) ? ['max_purchase_limit' => ['purchase_limit' => (int) $d['max_purchase']]] : []) : null,
                 'image' => ['image_id_list' => array_values($d['image_ids'])],
                 'video_upload_id' => ! empty($d['video_upload_id']) ? [$d['video_upload_id']] : null,
                 'brand' => ['brand_id' => (int) ($d['brand_id'] ?? 0), 'original_brand_name' => $d['brand_name'] ?? 'NoBrand'],
