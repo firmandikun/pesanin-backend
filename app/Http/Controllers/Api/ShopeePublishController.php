@@ -434,6 +434,7 @@ class ShopeePublishController extends Controller
             '/duplicate.*item.*name|item name.*already exists/i' => 'Nama produk sudah pernah digunakan di toko Shopee ini. Ubah sedikit nama produk lalu coba lagi.',
             '/logistic.*not.*valid|logistic.*empty|channel.*not.*enabled|no.*valid.*logistic/i' => 'Jasa kirim yang dipilih tidak aktif atau tidak mendukung berat/ukuran paket produk ini di toko Shopee.',
             '/weight.*exceed|weight.*limit|weight.*invalid/i' => 'Berat produk melebihi batas ekspedisi yang dipilih atau tidak valid.',
+            '/^.*(parcel size|package size|dimension).*(required|fill).*$/is' => 'Ukuran paket (P × L × T) wajib diisi untuk produk ini atau jasa kirim yang dipilih. Isi di bagian Pengiriman → Ukuran Paket, lalu klik "Ulangi yang gagal".',
             '/dimension.*invalid|package_length|package_width|package_height/i' => 'Ukuran paket (panjang, lebar, tinggi) tidak valid atau melebihi batas ekspedisi.',
             '/mandatory.*attribute|attribute.*mandatory|attribute.*invalid/i' => 'Masih ada atribut spesifikasi wajib Shopee yang belum diisi atau tidak valid.',
             '/brand.*invalid|brand.*mandatory/i' => 'Merek produk wajib dipilih untuk kategori ini.',
