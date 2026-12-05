@@ -1,0 +1,21 @@
+# /etc/systemd/system/pesanin-push-worker@.service
+# Applies Shopee updates (Live Push, Go order sync) continuously. One instance per number:
+#   sudo cp deploy/systemd/pesanin-push-worker@.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now pesanin-push-worker@{1..4}
+# More shops → more instances (each applies ~8 events/s). After a deploy: sudo systemctl restart 'pesanin-push-worker@*'
+[Unit]
+Description=Pesanin Shopee update worker %i
+After=network.target mysql.service redis-server.service
+
+[Service]
+User=www-data
+WorkingDirectory=/var/www/pesanin/backend
+Environment=HOME=/tmp
+ExecStart=/usr/bin/php artisan shopee:push-work --max-seconds=3600 --memory=256
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

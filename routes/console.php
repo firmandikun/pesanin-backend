@@ -474,8 +474,9 @@ Artisan::command('mail:test {to}', function (string $to) {
 // so Shopee's webhook never waits on a Shopee API call. Events the Laravel controller already applied are skipped.
 Artisan::command('shopee:push-process {--seconds=50}', function () {
     $push = new \App\Support\Shopee\ShopeePush;
-    // Skip queued snapshots made obsolete by a newer one for the same order, and events older than a day.
-    $skipped = $push->supersede();
+    // Skip queued snapshots made obsolete by a newer one for the same order, and events older than a day
+    // (at most once a minute across this command and the shopee:push-work workers).
+    $skipped = $push->supersedeThrottled();
     if ($skipped) {
         $this->info("{$skipped} event Shopee lama dilewati (sudah ada data lebih baru).");
     }
@@ -487,6 +488,26 @@ Artisan::command('shopee:push-process {--seconds=50}', function () {
 // The lock expires after 2 minutes (a run lasts at most ~50 s): a run killed mid-way (deploy, OOM, unreadable file)
 // no longer blocks the queue for the default 24 hours, as it did on 5 Dec 2026 (36k events piled up).
 \Illuminate\Support\Facades\Schedule::command('shopee:push-process')->everyFiveSeconds()->withoutOverlapping(2)->runInBackground();
+// Long-running Shopee update worker. Run several at once (systemd: pesanin-push-worker@1..N, see
+// deploy/systemd) so the queue keeps up with thousands of shops; the scheduled shopee:push-process above stays as
+// a fallback and is harmless next to them (events are claimed atomically). Exits after --max-seconds or
+// --memory MB so systemd restarts it with fresh code after a deploy and without leaked memory.
+Artisan::command('shopee:push-work {--max-seconds=3600} {--memory=256}', function () {
+    $push = new \App\Support\Shopee\ShopeePush;
+    $until = microtime(true) + max(60, (int) $this->option('max-seconds'));
+    $maxBytes = max(64, (int) $this->option('memory')) * 1024 * 1024;
+    $total = 0;
+    while (microtime(true) < $until && memory_get_usage(true) < $maxBytes) {
+        $push->supersedeThrottled();
+        $done = $push->drain(20, 500, shuffle: true);
+        $total += $done;
+        if ($done === 0) {
+            sleep(1); // queue empty: check again in a second (Live Push latency stays ~1 s)
+        }
+    }
+    $this->info("{$total} event Shopee diproses.");
+})->purpose('Apply stored Shopee events continuously (run several in parallel)');
+
 // Alerts the admins (bell + Telegram) when Shopee updates stop being applied (oldest waiting event > 5 min).
 Artisan::command('shopee:queue-check', function () {
     $this->info(\App\Support\Shopee\PushQueueHealth::check());

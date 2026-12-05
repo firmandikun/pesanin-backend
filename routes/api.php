@@ -156,6 +156,7 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
     Route::post('/marketplace/shopee/demo', [MarketplaceController::class, 'demo']);
     Route::post('/marketplace/tiktok/connect', [\App\Http\Controllers\Api\TikTokShopController::class, 'connect']);
     Route::post('/marketplace/tiktok/complete', [\App\Http\Controllers\Api\TikTokShopController::class, 'completeFromUrl'])->middleware('throttle:20,1');
+    Route::get('/marketplace/shops/sync-status', [MarketplaceController::class, 'syncStatus']);
     Route::post('/marketplace/shops/{shop}/sync', [MarketplaceController::class, 'sync'])->middleware('throttle:60,1');
     Route::get('/marketplace/returns', [MarketplaceController::class, 'returns']);
     Route::get('/marketplace/returns/{id}', [\App\Http\Controllers\Api\ShopeeAfterSalesController::class, 'show'])->whereNumber('id')->middleware('throttle:60,1');

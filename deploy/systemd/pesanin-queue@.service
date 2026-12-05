@@ -1,0 +1,22 @@
+# /etc/systemd/system/pesanin-queue@.service
+# Laravel queue worker for background jobs (the "Sinkronkan pesanan" button: queue shopee-sync).
+#   sudo cp deploy/systemd/pesanin-queue@.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now pesanin-queue@{1..3}
+# Each instance syncs one shop at a time; more instances = more shops in parallel.
+# After a deploy: sudo systemctl restart 'pesanin-queue@*'  (or php artisan queue:restart)
+[Unit]
+Description=Pesanin queue worker %i
+After=network.target mysql.service redis-server.service
+
+[Service]
+User=www-data
+WorkingDirectory=/var/www/pesanin/backend
+Environment=HOME=/tmp
+ExecStart=/usr/bin/php artisan queue:work database --queue=shopee-sync,default --sleep=2 --tries=1 --timeout=900 --max-time=3600 --memory=256
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

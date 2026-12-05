@@ -1026,6 +1026,14 @@ class ShopeeSync
         // don't let that stale read move an arranged order back to "Perlu dikirim".
         $existing = $existingOrder ?? Order::where('marketplace_shop_id', $shop->id)->where('external_order_sn', $d['order_sn'])->first();
         $prevStatus = $existing?->external_status;
+        // Several workers apply Shopee updates in parallel (shopee:push-work), and a Live Push re-read and a Go
+        // snapshot of the same order can arrive in any order: never let an older read of the order (smaller
+        // Shopee update_time) overwrite a newer one already applied (e.g. SHIPPED going back to PROCESSED).
+        $utKey = "shopee:order_ut:{$shop->id}:{$d['order_sn']}";
+        $updateTime = (int) ($d['update_time'] ?? 0);
+        if ($existing && $updateTime > 0 && $updateTime < (int) Cache::get($utKey, 0)) {
+            return $existing;
+        }
         if (($d['order_status'] ?? null) === 'READY_TO_SHIP' && $existing && Cache::has(self::arrangedKey($existing->id))) {
             $d['order_status'] = 'PROCESSED';
         }
@@ -1150,6 +1158,10 @@ class ShopeeSync
         if (! $deferEscrow && ! $shop->is_demo && ! $order->escrow_final && $order->payment_status === 'paid' && in_array($status, self::INCOME_STATUSES, true)
             && ($order->escrow_amount === null || $status === 'COMPLETED' || $existing?->external_status !== $status)) {
             $this->fees($shop, $order);
+        }
+
+        if ($updateTime > 0 && $updateTime > (int) Cache::get($utKey, 0)) {
+            Cache::put($utKey, $updateTime, now()->addDays(3));
         }
 
         return $order;

@@ -129,6 +129,8 @@ return [
         // "go" = background AWB print jobs are claimed by services/cmd/awb-print; Laravel only queues them.
         // "go" = the 30s order polling runs in services/cmd/shopee-worker (ORDERS_EVERY_SECONDS); Laravel only applies the details.
         'sync_worker' => env('SHOPEE_SYNC_WORKER', 'laravel'),
+        // Queue connection for the "Sinkronkan pesanan" button's job (worked by pesanin-queue@N, queue shopee-sync).
+        'sync_queue' => env('SHOPEE_SYNC_QUEUE', 'database'),
         'awb_print_worker' => env('AWB_PRINT_WORKER', 'laravel'),
     ],
 

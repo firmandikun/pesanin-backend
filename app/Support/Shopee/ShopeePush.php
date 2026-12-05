@@ -133,8 +133,19 @@ class ShopeePush
         return $skipped;
     }
 
-    /** Works through events stored but not yet applied (newest day only), oldest first, for at most $seconds. */
-    public function drain(int $seconds = 50, int $limit = 500): int
+    /** supersede() at most once a minute, however many workers call it (it scans the waiting snapshots). */
+    public function supersedeThrottled(): int
+    {
+        return \Illuminate\Support\Facades\Cache::add('shopee:supersede_ran', 1, 60) ? $this->supersede() : 0;
+    }
+
+    /**
+     * Works through events stored but not yet applied (newest day only), oldest first, for at most $seconds.
+     * $shuffle: several workers run drain() at once (shopee:push-work); each takes the same oldest batch in a
+     * different order so they claim different events instead of queueing behind each other. Safe either way:
+     * every event is claimed atomically, and upsertOrder() ignores an older read of an order than one applied.
+     */
+    public function drain(int $seconds = 50, int $limit = 500, bool $shuffle = false): int
     {
         $until = microtime(true) + $seconds;
         $done = 0;
@@ -143,6 +154,9 @@ class ShopeePush
                 ->where('created_at', '>=', now()->subDay())->orderBy('id')->limit(50)->get();
             if ($batch->isEmpty()) {
                 break;
+            }
+            if ($shuffle) {
+                $batch = $batch->shuffle();
             }
             foreach ($batch as $event) {
                 if (microtime(true) >= $until) {

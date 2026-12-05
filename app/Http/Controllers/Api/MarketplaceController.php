@@ -424,6 +424,15 @@ class MarketplaceController extends Controller
         ];
     }
 
+    /** State of the background "Sinkronkan pesanan" job per shop: ?ids=1,2,3 → { shops: { 1: {status, orders|error} } }. */
+    public function syncStatus(Request $request)
+    {
+        $ids = collect(explode(',', (string) $request->query('ids', '')))->map(fn ($i) => (int) $i)->filter()->unique()->take(500);
+        $own = $request->user()->marketplaceShops()->whereIn('id', $ids)->pluck('id');
+
+        return ['shops' => $own->mapWithKeys(fn ($id) => [$id => \App\Jobs\SyncShopeeShopOrders::status($id)])];
+    }
+
     public function sync(Request $request, MarketplaceShop $shop)
     {
         $this->own($request, $shop);
@@ -431,6 +440,7 @@ class MarketplaceController extends Controller
             'what' => 'nullable|in:all,products,orders,ads,recent',
             'from' => 'nullable|date',
             'to' => 'nullable|date',
+            'background' => 'nullable|boolean',
         ]);
         $what = $validated['what'] ?? 'all';
         $force = $request->boolean('force');
@@ -439,6 +449,11 @@ class MarketplaceController extends Controller
         }
         if ($shop->platform !== 'shopee') {
             return ['message' => 'Toko TikTok Shop sudah terhubung. Sinkron produk dan pesanan TikTok menyusul di tahap berikutnya.', 'result' => []];
+        }
+        // "Sinkronkan pesanan" on the Pesanan Shopee page: queued, so the web request answers at once and the page
+        // polls syncStatus(). Other callers (connect flow, reports with a date range) still sync inline.
+        if ($request->boolean('background') && $what === 'orders' && empty($validated['from']) && empty($validated['to'])) {
+            return ['message' => 'Sinkronisasi berjalan di latar belakang', 'queued' => true, 'state' => \App\Jobs\SyncShopeeShopOrders::start($shop)];
         }
         // A full pull can take minutes on a busy shop; keep going even if the browser or proxy gives up waiting.
         ignore_user_abort(true);
