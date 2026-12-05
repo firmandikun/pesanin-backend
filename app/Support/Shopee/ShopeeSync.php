@@ -252,7 +252,7 @@ class ShopeeSync
      * First run pulls the last $days by create_time; later runs pull everything *changed* since the last run
      * (update_time), so status changes of older orders are not missed. Open orders are then reconciled.
      */
-    public function orders(MarketplaceShop $shop, int $days = 15): int
+    public function orders(MarketplaceShop $shop, int $days = 15, bool $manual = false): int
     {
         @set_time_limit(0);
         $count = 0;
@@ -261,11 +261,16 @@ class ShopeeSync
         if (! $first && config('services.shopee.sync_worker') === 'go') {
             // services/cmd/shopee-worker (HOURLY_EVERY_MINUTES) pulls updated orders and reconciles the open tabs and
             // moves orders_synced_at; bookings, returns and escrow settlement stay here.
+            // The seller's "Sinkronkan pesanan" button still re-checks the open tabs right away (Perlu Dikirim /
+            // Dikirim orders whose status changed in Seller Centre), instead of waiting for the worker's next round.
+            if ($manual) {
+                $count = $this->reconcileOpen($shop);
+            }
             $this->extras($shop);
             $shop->update(['last_error' => null]);
             $this->settle($shop);
 
-            return 0;
+            return $count;
         }
         $start = $first ? now()->subDays($days) : $shop->orders_synced_at->copy()->subHour();
         for ($from = $start->copy(); $from < $end; $from->addDays(15)) {

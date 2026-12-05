@@ -477,7 +477,7 @@ class MarketplaceController extends Controller
                         }
                     }
                 } else {
-                    $result['orders'] = $sync->orders($shop);
+                    $result['orders'] = $sync->orders($shop, manual: true);
                 }
             }
             if (in_array($what, ['all', 'ads'])) {
