@@ -16,6 +16,10 @@ ExecStart=/usr/bin/php artisan shopee:push-work --max-seconds=3600 --memory=256
 Restart=always
 RestartSec=2
 NoNewPrivileges=true
+# Many workers on one VM: cap each one's memory (the worker also exits itself at 256 MB) and let the web
+# requests (php-fpm, Next.js) win the CPU when the server is busy.
+MemoryMax=320M
+Nice=5
 
 [Install]
 WantedBy=multi-user.target
