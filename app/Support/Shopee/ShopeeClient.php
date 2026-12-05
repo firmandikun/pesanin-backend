@@ -780,8 +780,35 @@ class ShopeeClient
         } else {
             $this->partnerPost('/api/v2/media_space/complete_video_upload', $completePayload, 120);
         }
+        if ($shop) {
+            $this->waitVideo($shop, $uploadId);
+        }
 
         return $uploadId;
+    }
+
+    /**
+     * Tunggu transcode Shopee (get_video_upload_result) supaya add_item tidak memakai video yang belum siap.
+     * FAILED/CANCELLED → error; status tak terbaca atau masih diproses saat batas waktu → ID tetap dipakai.
+     */
+    private function waitVideo(MarketplaceShop $shop, string $uploadId, int $limitSeconds = 45): void
+    {
+        $until = time() + $limitSeconds;
+        do {
+            try {
+                $res = $this->get($shop, '/api/v2/media_space/get_video_upload_result', ['video_upload_id' => $uploadId])['response'] ?? [];
+            } catch (\Throwable) {
+                return;
+            }
+            $status = (string) ($res['status'] ?? '');
+            if ($status === '' || $status === 'SUCCEEDED') {
+                return;
+            }
+            if (in_array($status, ['FAILED', 'CANCELLED'], true)) {
+                throw new ShopeeException('Shopee gagal memproses video: '.((string) ($res['message'] ?? '') ?: $status));
+            }
+            sleep(3);
+        } while (time() < $until);
     }
 
     private function uploadVideoPart(string $uploadId, int $partSeq, string $bytes, string $filename, ?MarketplaceShop $shop = null): void

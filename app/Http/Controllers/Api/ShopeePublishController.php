@@ -186,17 +186,37 @@ class ShopeePublishController extends Controller
         return $s;
     }
 
-    /** Video: init → upload every part → complete/transcode → video_upload_id. */
+    /**
+     * Video. video_upload_id Shopee hanya berlaku di toko yang mengunggahnya, jadi:
+     * - file dari perangkat → disimpan dulu di server (stored), belum ke Shopee;
+     * - stored / url (CDN Shopee, Kotak Koleksi) + shop_id → init → upload part → complete/transcode → video_upload_id toko itu.
+     */
     public function video(Request $request)
     {
         $request->validate([
-            'file' => 'required_without:url|file|max:30720',
-            'url' => 'required_without:file|url|max:1000',
+            'file' => 'required_without_all:url,stored|file|max:30720',
+            'url' => 'nullable|url|max:1000',
+            'stored' => ['nullable', 'string', 'max:200', 'regex:/^publish-videos\/[A-Za-z0-9]+\.(mp4|mov|m4v)$/'],
+            'shop_id' => 'nullable|integer',
         ], [
             'file.max' => 'Ukuran video maksimal 30 MB.',
         ]);
-        // Dari Kotak Koleksi: video produk sumber (CDN Shopee) diunduh server, lalu diunggah ke Shopee.
-        if (! $request->hasFile('file')) {
+        $disk = \Illuminate\Support\Facades\Storage::disk('public');
+        if ($request->hasFile('file')) {
+            $file = $request->file('file');
+            $ext = strtolower($file->getClientOriginalExtension());
+            abort_unless(in_array($ext, ['mp4', 'mov', 'm4v'], true), 422, 'Video harus berformat MP4, MOV, atau M4V.');
+            $rel = $file->storeAs('publish-videos', \Illuminate\Support\Str::random(32).'.'.$ext, 'public');
+            abort_unless($rel, 500, 'Video gagal disimpan.');
+
+            return ['stored' => $rel, 'name' => $file->getClientOriginalName(), 'size' => $file->getSize()];
+        }
+        if ($request->filled('stored')) {
+            $rel = (string) $request->input('stored');
+            abort_unless($disk->exists($rel), 422, 'Video sudah tidak tersedia di server. Hapus lalu tambahkan ulang videonya.');
+            $file = new \Illuminate\Http\UploadedFile($disk->path($rel), 'video-produk.'.pathinfo($rel, PATHINFO_EXTENSION), 'video/mp4', null, true);
+        } else {
+            // Dari Kotak Koleksi: video produk sumber (CDN Shopee) diunduh server, lalu diunggah ke Shopee.
             $url = (string) $request->input('url');
             $host = (string) parse_url($url, PHP_URL_HOST);
             abort_unless(str_starts_with($url, 'https://') && preg_match('/(^|\.)(susercontent\.com|shopee\.[a-z.]+|shopeemobile\.com|shopee\.tv|vod\.[a-z0-9.-]+)$/i', $host), 422, 'Sumber video tidak didukung.');
@@ -206,9 +226,8 @@ class ShopeePublishController extends Controller
             $tmp = tempnam(sys_get_temp_dir(), 'vid').'.mp4';
             file_put_contents($tmp, $res->body());
             $file = new \Illuminate\Http\UploadedFile($tmp, 'video-produk.mp4', 'video/mp4', null, true);
-        } else {
-            $file = $request->file('file');
         }
+        abort_unless($request->integer('shop_id') > 0, 422, 'Pilih toko tujuan dulu untuk upload video.');
         abort_unless(in_array(strtolower($file->getClientOriginalExtension()), ['mp4', 'mov', 'm4v'], true), 422, 'Video harus berformat MP4, MOV, atau M4V.');
         $shop = $request->user()->marketplaceShops()
             ->where('platform', 'shopee')
