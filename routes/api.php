@@ -291,6 +291,7 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
     Route::get('/marketplace/ads/guard', [\App\Http\Controllers\Api\AdsGuardController::class, 'index']);
     Route::get('/marketplace/ads/ai', [\App\Http\Controllers\Api\AdsAiController::class, 'index']);
     Route::post('/marketplace/ads/ai', [\App\Http\Controllers\Api\AdsAiController::class, 'analyze'])->middleware('throttle:10,1');
+    Route::post('/marketplace/ads/guard/bulk', [\App\Http\Controllers\Api\AdsGuardController::class, 'bulk'])->middleware('throttle:20,1');
     Route::post('/marketplace/ads/guard/{campaign}', [\App\Http\Controllers\Api\AdsGuardController::class, 'action'])->whereNumber('campaign')->middleware('throttle:30,1');
     // Scan Out: bukti serah terima paket ke ekspedisi
     Route::controller(\App\Http\Controllers\Api\ScanOutController::class)->prefix('scan-out/sessions')->group(function () {

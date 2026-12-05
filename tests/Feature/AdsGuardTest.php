@@ -114,6 +114,27 @@ class AdsGuardTest extends TestCase
         $this->postJson("/api/marketplace/ads/guard/{$id}", ['action' => 'pause'])->assertNotFound();
     }
 
+    public function test_bulk_actions_skip_what_cannot_change_and_report_each_ad(): void
+    {
+        $ids = ShopeeAdCampaign::whereIn('campaign_id', [102, 103, 104])->orderBy('campaign_id')->pluck('id')->all();
+        ShopeeAdCampaign::firstWhere('campaign_id', 104)->update(['status' => 'paused']);
+
+        $r = $this->postJson('/api/marketplace/ads/guard/bulk', ['ids' => $ids, 'action' => 'pause'])->assertOk()->json();
+        $this->assertSame(2, $r['ok']);
+        $this->assertSame(1, $r['skipped'], 'an ad already paused is not sent to Shopee');
+        $this->assertSame([[102, 'pause', null], [103, 'pause', null]], $this->edits);
+
+        $r = $this->postJson('/api/marketplace/ads/guard/bulk', ['ids' => $ids, 'action' => 'change_budget', 'budget' => 75000])->assertOk()->json();
+        $this->assertSame(3, $r['ok']);
+        $this->assertEquals(75000, ShopeeAdCampaign::firstWhere('campaign_id', 104)->budget);
+
+        // Another seller's ads are never touched.
+        Sanctum::actingAs(User::factory()->create());
+        $r = $this->postJson('/api/marketplace/ads/guard/bulk', ['ids' => $ids, 'action' => 'resume'])->assertOk()->json();
+        $this->assertSame(0, $r['ok']);
+        $this->assertCount(5, $this->edits);
+    }
+
     public function test_daily_budget_from_the_page(): void
     {
         $c = ShopeeAdCampaign::firstWhere('campaign_id', 103);
