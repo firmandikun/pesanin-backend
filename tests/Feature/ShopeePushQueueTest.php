@@ -69,7 +69,7 @@ class ShopeePushQueueTest extends TestCase
 
         $this->assertNotNull($pending->fresh()->processed_at);
         $this->assertNotNull($revoked->fresh()->processed_at);
-        $this->assertNull($old->fresh()->processed_at, 'events older than a day are left alone');
+        $this->assertNotNull($old->fresh()->processed_at, 'events older than a day are marked processed (skipped), so model:prune can delete them');
         $this->assertSame('disconnected', $shop->fresh()->status);
         $this->assertSame(1, $this->detailCalls());
 
@@ -104,6 +104,32 @@ class ShopeePushQueueTest extends TestCase
         (new \App\Support\Shopee\ShopeeSync)->orders($shop->fresh());
         $this->assertFalse(collect(Http::recorded())->contains(fn ($r) => str_contains($r[0]->url(), '/order/get_order_list')));
         $this->assertTrue(collect(Http::recorded())->contains(fn ($r) => str_contains($r[0]->url(), '/order/get_booking_list')));
+    }
+
+    public function test_only_newest_go_sync_snapshot_per_order_is_applied(): void
+    {
+        $shop = $this->shop();
+        Http::fake(['*' => Http::response(['response' => ['order_list' => [], 'booking_list' => [], 'more' => false]])]);
+        $detail = fn (string $status) => ['order_sn' => 'GO7', 'order_status' => $status, 'create_time' => now()->timestamp, 'update_time' => now()->timestamp,
+            'buyer_username' => 'budi', 'total_amount' => 50000, 'item_list' => [['item_id' => 1, 'model_id' => 0, 'item_name' => 'Kaos', 'model_quantity_purchased' => 1, 'model_discounted_price' => 50000]]];
+        $snap = fn (string $status) => MarketplaceEvent::create(['platform' => 'shopee', 'shop_id' => 5550001, 'code' => 1000,
+            'payload' => ['shop_id' => 5550001, 'code' => 1000, 'source' => 'go-sync', 'data' => ['ordersn' => 'GO7'], 'detail' => $detail($status)]]);
+        $first = $snap('READY_TO_SHIP');
+        $second = $snap('PROCESSED');
+        $latest = $snap('SHIPPED');
+        // A Live Push event for the same order is never skipped by supersede().
+        $live = MarketplaceEvent::create(['platform' => 'shopee', 'shop_id' => 5550001, 'code' => 3, 'payload' => ['shop_id' => 5550001, 'code' => 3, 'data' => ['ordersn' => 'GO7']]]);
+
+        $this->assertSame(2, (new \App\Support\Shopee\ShopeePush)->supersede());
+        $this->assertNotNull($first->fresh()->processed_at);
+        $this->assertNotNull($second->fresh()->processed_at);
+        $this->assertNull($latest->fresh()->processed_at);
+        $this->assertNull($live->fresh()->processed_at);
+
+        $this->artisan('shopee:push-process --seconds=5')->assertSuccessful();
+        $this->assertNotNull($latest->fresh()->processed_at);
+        $this->assertNotNull($live->fresh()->processed_at);
+        $this->assertSame('SHIPPED', \App\Models\Order::where('marketplace_shop_id', $shop->id)->where('external_order_sn', 'GO7')->value('external_status'));
     }
 
     public function test_go_sync_booking_detail_is_applied(): void

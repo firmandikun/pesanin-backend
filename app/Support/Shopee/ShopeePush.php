@@ -94,6 +94,45 @@ class ShopeePush
         return $n;
     }
 
+    /**
+     * Marks queued events that nothing needs any more as processed, without applying them, so a backlog (scheduler
+     * stopped, stuck lock) drains in minutes instead of hours:
+     * - Go order-sync snapshots (payload.source = go-sync) carry the whole order or reservation, so only the newest
+     *   queued snapshot per order / reservation is applied; older queued snapshots of the same one are skipped.
+     *   Live Push events from Shopee itself are never skipped here.
+     * - Events older than a day: drain() never applies those, and model:prune only deletes processed events, so they
+     *   would stay forever. The Go hourly sync re-queues the current state of every open order anyway.
+     * Skipped events keep their payload (processed_at set, error null) until model:prune deletes them.
+     *
+     * @return int events skipped
+     */
+    public function supersede(): int
+    {
+        $pending = fn () => MarketplaceEvent::where('platform', 'shopee')->whereNull('processed_at')->whereNull('error');
+        $skipped = $pending()->where('created_at', '<', now()->subDay())->update(['processed_at' => now()]);
+
+        $newest = [];
+        $stale = [];
+        $rows = $pending()->where('payload->source', 'go-sync')->orderByDesc('id')->limit(100000)->toBase()
+            ->get(['id', 'shop_id', 'payload->data->ordersn as sn', 'payload->data->booking_sn as bsn']);
+        foreach ($rows as $row) { // newest first: the first event seen for an order is the one to keep
+            $key = $row->sn ? "o:{$row->shop_id}:{$row->sn}" : ($row->bsn ? "b:{$row->shop_id}:{$row->bsn}" : null);
+            if ($key === null) {
+                continue;
+            }
+            if (isset($newest[$key])) {
+                $stale[] = $row->id;
+            } else {
+                $newest[$key] = true;
+            }
+        }
+        foreach (array_chunk($stale, 1000) as $ids) {
+            $skipped += MarketplaceEvent::whereIn('id', $ids)->whereNull('processed_at')->whereNull('error')->update(['processed_at' => now()]);
+        }
+
+        return $skipped;
+    }
+
     /** Works through events stored but not yet applied (newest day only), oldest first, for at most $seconds. */
     public function drain(int $seconds = 50, int $limit = 500): int
     {

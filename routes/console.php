@@ -473,12 +473,20 @@ Artisan::command('mail:test {to}', function (string $to) {
 // Shopee Live Push events stored by the Go receiver (services/cmd/shopee-push) are applied here, outside php-fpm,
 // so Shopee's webhook never waits on a Shopee API call. Events the Laravel controller already applied are skipped.
 Artisan::command('shopee:push-process {--seconds=50}', function () {
-    $done = (new \App\Support\Shopee\ShopeePush)->drain((int) $this->option('seconds'));
+    $push = new \App\Support\Shopee\ShopeePush;
+    // Skip queued snapshots made obsolete by a newer one for the same order, and events older than a day.
+    $skipped = $push->supersede();
+    if ($skipped) {
+        $this->info("{$skipped} event Shopee lama dilewati (sudah ada data lebih baru).");
+    }
+    $done = $push->drain((int) $this->option('seconds'));
     if ($done) {
         $this->info("{$done} event Shopee diproses.");
     }
 })->purpose('Apply stored Shopee Live Push events');
-\Illuminate\Support\Facades\Schedule::command('shopee:push-process')->everyFiveSeconds()->withoutOverlapping()->runInBackground();
+// The lock expires after 2 minutes (a run lasts at most ~50 s): a run killed mid-way (deploy, OOM, unreadable file)
+// no longer blocks the queue for the default 24 hours, as it did on 5 Dec 2026 (36k events piled up).
+\Illuminate\Support\Facades\Schedule::command('shopee:push-process')->everyFiveSeconds()->withoutOverlapping(2)->runInBackground();
 // Live Push messages Shopee failed to deliver (kept 3 days): stored as events for shopee:push-process, then confirmed.
 Artisan::command('shopee:push-recover', function () {
     try {
