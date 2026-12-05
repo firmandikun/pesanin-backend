@@ -37052,67 +37052,38 @@ async function hideProductNames(bytes, group, printSettings, pdfjs2, docOptions,
   return { doc: out, cropBottoms };
 }
 async function appendAwbPages(merged2, src, cropBottoms, printSettings) {
+  const fitted = (targetW, targetH) => async () => {
+    const srcPages = src.getPages();
+    const boxes = srcPages.map((p, idx) => {
+      const origW = p.getWidth();
+      const origH = p.getHeight();
+      const bot = Math.min(cropBottoms[idx] ?? 0, origH * 0.35);
+      return { left: 0, right: origW, bottom: bot, top: origH };
+    });
+    const embeddedPages = await merged2.embedPages(srcPages, boxes);
+    for (const embedded of embeddedPages) {
+      const page = merged2.addPage([targetW, targetH]);
+      const scale = Math.min((targetW - 6) / embedded.width, (targetH - 6) / embedded.height);
+      const w = embedded.width * scale;
+      const h = embedded.height * scale;
+      page.drawPage(embedded, { x: (targetW - w) / 2, y: (targetH - h) / 2, width: w, height: h });
+    }
+  };
   if (printSettings.paper_size === "78x100") {
-    const targetW = 221.1;
-    const targetH = 283.46;
-    const srcPages = src.getPages();
-    for (let idx = 0; idx < srcPages.length; idx++) {
-      const srcPage = srcPages[idx];
-      const origW = srcPage.getWidth();
-      const origH = srcPage.getHeight();
-      const bot = Math.min(cropBottoms[idx] ?? 0, origH * 0.35);
-      const embedded = await merged2.embedPage(srcPage, { left: 0, right: origW, bottom: bot, top: origH });
-      const page = merged2.addPage([targetW, targetH]);
-      const cw = embedded.width;
-      const ch = embedded.height;
-      const scale = Math.min((targetW - 6) / cw, (targetH - 6) / ch);
-      const w = cw * scale;
-      const h = ch * scale;
-      page.drawPage(embedded, {
-        x: (targetW - w) / 2,
-        y: (targetH - h) / 2,
-        width: w,
-        height: h
-      });
-    }
+    await fitted(221.1, 283.46)();
   } else if (printSettings.paper_size === "100x100") {
-    const targetW = 283.46;
-    const targetH = 283.46;
-    const srcPages = src.getPages();
-    for (let idx = 0; idx < srcPages.length; idx++) {
-      const srcPage = srcPages[idx];
-      const origW = srcPage.getWidth();
-      const origH = srcPage.getHeight();
-      const bot = Math.min(cropBottoms[idx] ?? 0, origH * 0.35);
-      const embedded = await merged2.embedPage(srcPage, { left: 0, right: origW, bottom: bot, top: origH });
-      const page = merged2.addPage([targetW, targetH]);
-      const cw = embedded.width;
-      const ch = embedded.height;
-      const scale = Math.min((targetW - 6) / cw, (targetH - 6) / ch);
-      const w = cw * scale;
-      const h = ch * scale;
-      page.drawPage(embedded, {
-        x: (targetW - w) / 2,
-        y: (targetH - h) / 2,
-        width: w,
-        height: h
-      });
-    }
+    await fitted(283.46, 283.46)();
   } else if (printSettings.paper_size === "a4") {
     const targetW = 595.28;
     const targetH = 841.89;
-    for (const srcPage of src.getPages()) {
-      const embedded = await merged2.embedPage(srcPage);
+    const srcPages = src.getPages();
+    const embeddedPages = await merged2.embedPages(srcPages);
+    embeddedPages.forEach((embedded, idx) => {
       const page = merged2.addPage([targetW, targetH]);
-      const origW = srcPage.getWidth();
-      const origH = srcPage.getHeight();
-      page.drawPage(embedded, {
-        x: 42,
-        y: targetH - origH - 42,
-        width: origW,
-        height: origH
-      });
-    }
+      const origW = srcPages[idx].getWidth();
+      const origH = srcPages[idx].getHeight();
+      page.drawPage(embedded, { x: 42, y: targetH - origH - 42, width: origW, height: origH });
+    });
   } else {
     const pages = await merged2.copyPages(src, src.getPageIndices());
     pages.forEach((p) => merged2.addPage(p));
