@@ -47,6 +47,10 @@ class OrderController extends Controller
         }
 
         $extra = [];
+        if ($request->query('channel') === 'shopee') {
+            // "Data Shopee diperbarui X lalu" / "tertahan" on the Pesanan Shopee page (cached 15 s, shared by everyone).
+            $extra['shopee_sync'] = \App\Support\Shopee\PushQueueHealth::snapshot();
+        }
         if ($request->query('channel') === 'shopee' && $request->boolean('facets')) {
             // Pengembalian/Pembatalan badge, as Seller Centre counts it: requests waiting for the seller.
             $shopFilter = fn ($b) => $b->when($request->query('marketplace_shop_id'), fn ($x, $id) => $x->where('marketplace_shop_id', $id));

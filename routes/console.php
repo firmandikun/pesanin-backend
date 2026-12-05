@@ -487,6 +487,11 @@ Artisan::command('shopee:push-process {--seconds=50}', function () {
 // The lock expires after 2 minutes (a run lasts at most ~50 s): a run killed mid-way (deploy, OOM, unreadable file)
 // no longer blocks the queue for the default 24 hours, as it did on 5 Dec 2026 (36k events piled up).
 \Illuminate\Support\Facades\Schedule::command('shopee:push-process')->everyFiveSeconds()->withoutOverlapping(2)->runInBackground();
+// Alerts the admins (bell + Telegram) when Shopee updates stop being applied (oldest waiting event > 5 min).
+Artisan::command('shopee:queue-check', function () {
+    $this->info(\App\Support\Shopee\PushQueueHealth::check());
+})->purpose('Alert admins when the Shopee update queue is stalled');
+\Illuminate\Support\Facades\Schedule::command('shopee:queue-check')->everyFiveMinutes()->withoutOverlapping(5);
 // Live Push messages Shopee failed to deliver (kept 3 days): stored as events for shopee:push-process, then confirmed.
 Artisan::command('shopee:push-recover', function () {
     try {
