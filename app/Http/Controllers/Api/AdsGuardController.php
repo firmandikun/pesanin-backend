@@ -21,13 +21,18 @@ class AdsGuardController extends Controller
 
     public function action(Request $request, int $campaign)
     {
-        $d = $request->validate(['action' => 'required|in:pause,resume,change_roas_target', 'target' => 'required_if:action,change_roas_target|nullable|numeric|min:0.5|max:100']);
+        $d = $request->validate([
+            'action' => 'required|in:pause,resume,change_roas_target,change_budget',
+            'target' => 'required_if:action,change_roas_target|nullable|numeric|min:0.5|max:100',
+            // Modal harian: 0 = tak terbatas, otherwise at least Shopee's minimum (same as when creating an ad).
+            'budget' => ['required_if:action,change_budget', 'nullable', 'integer', 'max:1000000000', fn ($a, $v, $fail) => $v > 0 && $v < 25000 ? $fail('Modal harian minimal Rp25.000 (atau 0 untuk tak terbatas).') : null],
+        ]);
         try {
-            $c = AdsGuard::act($request->user(), $campaign, $d['action'], isset($d['target']) ? (float) $d['target'] : null);
+            $c = AdsGuard::act($request->user(), $campaign, $d['action'], isset($d['target']) ? (float) $d['target'] : null, isset($d['budget']) ? (int) $d['budget'] : null);
         } catch (ShopeeException $e) {
             abort(422, 'Shopee menolak perubahan iklan: '.$e->getMessage());
         }
 
-        return ['id' => $c->id, 'status' => $c->status, 'roas_target' => $c->roas_target ? (float) $c->roas_target : null];
+        return ['id' => $c->id, 'status' => $c->status, 'roas_target' => $c->roas_target ? (float) $c->roas_target : null, 'budget' => $c->budget];
     }
 }

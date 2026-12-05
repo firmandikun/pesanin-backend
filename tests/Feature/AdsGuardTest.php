@@ -37,7 +37,7 @@ class AdsGuardTest extends TestCase
         $this->shop->save();
         Http::fake(function ($req) {
             if (str_contains($req->url(), 'edit_manual_product_ads')) {
-                $this->edits[] = [$req['campaign_id'], $req['edit_action'], $req['roas_target'] ?? null];
+                $this->edits[] = [$req['campaign_id'], $req['edit_action'], $req['roas_target'] ?? $req['budget'] ?? null];
 
                 return Http::response(['response' => [['campaign_id' => $req['campaign_id']]]]);
             }
@@ -112,5 +112,21 @@ class AdsGuardTest extends TestCase
         $other = User::factory()->create();
         Sanctum::actingAs($other);
         $this->postJson("/api/marketplace/ads/guard/{$id}", ['action' => 'pause'])->assertNotFound();
+    }
+
+    public function test_daily_budget_from_the_page(): void
+    {
+        $c = ShopeeAdCampaign::firstWhere('campaign_id', 103);
+        $this->postJson("/api/marketplace/ads/guard/{$c->id}", ['action' => 'change_budget', 'budget' => 50000])->assertOk()->assertJson(['budget' => 50000]);
+        $this->postJson("/api/marketplace/ads/guard/{$c->id}", ['action' => 'change_budget', 'budget' => 0])->assertOk()->assertJson(['budget' => 0]);
+        // Under Shopee's minimum (and not 0 = unlimited): refused before calling Shopee.
+        $this->postJson("/api/marketplace/ads/guard/{$c->id}", ['action' => 'change_budget', 'budget' => 10000])->assertStatus(422);
+        $this->assertSame([[103, 'change_budget', 50000], [103, 'change_budget', 0]], $this->edits);
+        $this->assertEquals(0, $c->fresh()->budget);
+
+        // Store-wide automatic ads can't be changed through the API.
+        $c->update(['ad_type' => 'auto']);
+        $this->postJson("/api/marketplace/ads/guard/{$c->id}", ['action' => 'pause'])->assertStatus(422);
+        $this->assertCount(2, $this->edits);
     }
 }

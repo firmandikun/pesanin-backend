@@ -262,22 +262,35 @@ class AdsGuard
         ])->map(fn ($v) => ['key' => $v[0], 'title' => $v[1], 'tone' => $v[2][0], 'status' => $v[2][1], 'desc' => $v[2][2]])->all();
     }
 
-    /** Pause, resume, or set the ROAS target of one ad, in Shopee. */
-    public static function act(User $user, int $campaignRowId, string $action, ?float $target = null): ShopeeAdCampaign
+    /**
+     * Pause, resume, set the ROAS target or the daily budget (Modal Harian; 0 = unlimited) of one ad, in Shopee.
+     * Shopee itself limits how often an ad can be changed per day (pause/resume/budget/ROAS count toward a daily
+     * action limit, and budget cuts are limited): its refusal is passed on to the seller as is.
+     */
+    public static function act(User $user, int $campaignRowId, string $action, ?float $target = null, ?int $budget = null): ShopeeAdCampaign
     {
         $c = ShopeeAdCampaign::whereKey($campaignRowId)->whereIn('marketplace_shop_id', MarketplaceShop::where('user_id', $user->id)->pluck('id'))->firstOrFail();
+        // Shopee's store-wide automatic product ads cannot be edited through edit_manual_product_ads.
+        abort_if(in_array($c->ad_type, ['auto', 'shop_auto'], true), 422, 'Iklan Produk Otomatis (seluruh toko) hanya bisa diubah di Shopee Seller Centre.');
         $shop = MarketplaceShop::findOrFail($c->marketplace_shop_id);
-        $extra = $action === 'change_roas_target' ? ['roas_target' => round((float) $target, 1)] : [];
+        $extra = match ($action) {
+            'change_roas_target' => ['roas_target' => round((float) $target, 1)],
+            'change_budget' => ['budget' => max(0, (int) $budget)],
+            default => [],
+        };
         if (! $shop->is_demo) {
             (new ShopeeClient)->editManualAd($shop, (int) $c->campaign_id, $action, $extra);
         }
         $c->update(match ($action) {
             'pause' => ['status' => 'paused'],
             'resume' => ['status' => 'ongoing'],
+            'change_budget' => ['budget' => $extra['budget']],
             default => ['roas_target' => $extra['roas_target']],
         });
         ActivityLog::record($user, 'ads.guard', match ($action) {
-            'pause' => "Jeda iklan \"{$c->name}\"", 'resume' => "Lanjutkan iklan \"{$c->name}\"", default => "Target ROAS \"{$c->name}\" → {$extra['roas_target']}",
+            'pause' => "Jeda iklan \"{$c->name}\"", 'resume' => "Lanjutkan iklan \"{$c->name}\"",
+            'change_budget' => "Modal harian \"{$c->name}\" → ".($extra['budget'] > 0 ? 'Rp'.number_format($extra['budget'], 0, ',', '.') : 'tak terbatas'),
+            default => "Target ROAS \"{$c->name}\" → {$extra['roas_target']}",
         });
 
         return $c;
