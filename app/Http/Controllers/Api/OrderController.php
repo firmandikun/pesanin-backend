@@ -77,6 +77,8 @@ class OrderController extends Controller
         $q = \App\Models\ShopeeBooking::where('user_id', $request->user()->id)->when($map[$state], fn ($b, $st) => $b->whereIn('booking_status', $st))
             ->when($request->query('shopee_courier'), fn ($b, $c) => $b->where('shipping_carrier', $c))
             ->when($request->query('marketplace_shop_id'), fn ($b, $id) => $b->where('marketplace_shop_id', $id))
+            // Status Label: sudah / belum dicetak, same as the orders list (awb_printed_at is set when the label is printed).
+            ->when(in_array($request->query('printed'), ['yes', 'no'], true), fn ($b) => $request->query('printed') === 'yes' ? $b->whereNotNull('awb_printed_at') : $b->whereNull('awb_printed_at'))
             ->when($request->query('search'), function ($b, $s) use ($request) {
                 $likeLower = '%'.mb_strtolower((string) $s).'%';
                 $by = (string) $request->query('search_by', '');
