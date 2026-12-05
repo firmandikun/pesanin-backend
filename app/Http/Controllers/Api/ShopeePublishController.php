@@ -488,6 +488,17 @@ class ShopeePublishController extends Controller
         return $this->finishPublish($user, $shop, $p, $itemId, $request->input('tier_response'));
     }
 
+    /** Service Go → Laravel: token toko yang segar (mis. upload video yang wajib atas nama toko). */
+    public function internalShopToken(Request $request)
+    {
+        [, $shop] = $this->internalShop($request);
+        try {
+            return (new ShopeeClient)->freshToken($shop);
+        } catch (ShopeeException $e) {
+            abort(422, self::translateShopeeError($e->getMessage()));
+        }
+    }
+
     private function internalShop(Request $request): array
     {
         $secret = (string) config('services.internal.secret');

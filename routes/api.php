@@ -457,6 +457,7 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
 
 // Service Go (collect) → Laravel: susun payload publish Shopee & simpan hasilnya. Dilindungi X-Internal-Secret.
 Route::post('/internal/publish/prepare', [\App\Http\Controllers\Api\ShopeePublishController::class, 'internalPrepare'])->middleware('throttle:600,1');
+Route::post('/internal/shop-token', [\App\Http\Controllers\Api\ShopeePublishController::class, 'internalShopToken'])->middleware('throttle:600,1');
 Route::post('/internal/publish/finalize', [\App\Http\Controllers\Api\ShopeePublishController::class, 'internalFinalize'])->middleware('throttle:600,1');
 // Alamat publish yang dipakai halaman; gateway meneruskannya ke Go kalau rutenya dipasang, kalau tidak Laravel yang melayani.
 Route::middleware(['auth:sanctum', 'member', 'subscribed'])->post('/marketplace/publish-v2/{shop}', [\App\Http\Controllers\Api\ShopeePublishController::class, 'publish'])->middleware('throttle:120,1');
