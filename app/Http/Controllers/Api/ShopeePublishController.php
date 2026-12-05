@@ -7,6 +7,7 @@ use App\Models\ActivityLog;
 use App\Models\MarketplaceListing;
 use App\Models\MarketplaceShop;
 use App\Models\Product;
+use App\Models\User;
 use App\Support\Shopee\ShopeeClient;
 use App\Support\Shopee\ShopeeException;
 use Illuminate\Http\Request;
@@ -238,6 +239,46 @@ class ShopeePublishController extends Controller
     public function publish(Request $request, MarketplaceShop $shop)
     {
         abort_unless($shop->user_id === $request->user()->id && $shop->status === 'active', 404);
+        $p = $this->preparePublish($request, $shop);
+        $api = new ShopeeClient;
+        $itemId = (int) $p['existing_item_id'];
+        $tierRes = null;
+        try {
+            if (! $itemId) {
+                $res = $api->addItem($shop, $p['item']);
+                $itemId = (int) ($res['item_id'] ?? 0);
+                abort_unless($itemId, 422, 'Shopee tidak mengembalikan item_id.');
+            }
+            if ($p['models']) {
+                // Shopee often needs ~5s after add_item before init_tier_variation can attach variations to the new item.
+                for ($attempt = 0; $attempt < 4; $attempt++) {
+                    try {
+                        $tierRes = $api->initTierVariation($shop, $itemId, $p['tiers'], $p['models']);
+                        break;
+                    } catch (ShopeeException $e) {
+                        if ($attempt < 3 && preg_match('/still being created|wait \d+ second|item.*not.*found|system busy|try again/i', $e->getMessage())) {
+                            if (! app()->runningUnitTests()) {
+                                sleep(5);
+                            }
+                            continue;
+                        }
+                        throw $e;
+                    }
+                }
+            }
+        } catch (ShopeeException $e) {
+            return response()->json(['message' => self::translateShopeeError($e->getMessage()), 'item_id' => $itemId ?: null], 422);
+        }
+
+        return $this->finishPublish($request->user(), $shop, $p, $itemId, $tierRes);
+    }
+
+    /**
+     * Validasi isian form + susun payload Shopee (add_item, tier_variation, model). Dipakai publish() di sini dan
+     * oleh service Go (internalPrepare): Go yang memanggil Shopee & menunggu, Laravel tetap pemilik aturannya.
+     */
+    private function preparePublish(Request $request, MarketplaceShop $shop): array
+    {
         // Treat 0/empty package dimensions as unset when none of the three is > 0.
         if ((int) $request->input('length') <= 0 && (int) $request->input('width') <= 0 && (int) $request->input('height') <= 0) {
             $request->merge(['length' => null, 'width' => null, 'height' => null]);
@@ -326,103 +367,135 @@ class ShopeePublishController extends Controller
         abort_if($scheduled && $scheduled->gt(now()->addDays(90)), 422, 'Jadwal tayang maksimal 90 hari lagi.');
         $product = ! empty($d['product_id']) ? Product::where('user_id', $request->user()->id)->find($d['product_id']) : null;
         $api = new ShopeeClient;
-        $itemId = (int) ($d['existing_item_id'] ?? 0);
-
         try {
             $channels = $api->enabledChannels($shop);
-            abort_if(! $channels, 422, 'Belum ada jasa kirim aktif di toko ini. Aktifkan di Seller Centre → Pengaturan Pengiriman.');
-            if (isset($d['channels'])) {
-                $channels = array_values(array_filter($channels, fn ($c) => in_array($c['name'], $d['channels'], true)));
-                abort_if(! $channels, 422, 'Produk tidak dapat disimpan jika tidak ada jasa kirim yang aktif.');
-            }
-            $models = $d['models'] ?? [];
-            $gtin = $d['gtin'] ?? null;
-            $itemStatus = $scheduled ? 'UNLIST' : ($d['status'] ?? 'NORMAL');
-            $item = array_filter([
-                'item_name' => $d['name'], 'description' => $d['description'], 'category_id' => $d['category_id'],
-                'original_price' => $models ? min(array_column($models, 'price')) : $d['price'],
-                'seller_stock' => [['stock' => $models ? array_sum(array_column($models, 'stock')) : $d['stock']]],
-                'item_sku' => $d['sku'] ?? null,
-                'weight' => round($d['weight'] / 1000, 3),
-                'dimension' => ! empty($d['length']) && ! empty($d['width']) && ! empty($d['height'])
-                    ? ['package_length' => $d['length'], 'package_width' => $d['width'], 'package_height' => $d['height']] : null,
-                'item_status' => $itemStatus,
-                'scheduled_publish_time' => $scheduled?->timestamp,
-                'condition' => $d['condition'] ?? 'NEW',
-                'item_dangerous' => isset($d['dangerous']) ? (int) $d['dangerous'] : null,
-                'gtin_code' => $models ? null : $gtin,
-                'pre_order' => ['is_pre_order' => (bool) ($d['pre_order'] ?? false)] + (isset($d['days_to_ship']) ? ['days_to_ship' => $d['days_to_ship']] : []),
-                'wholesale' => ! empty($d['wholesale'])
-                    ? collect($d['wholesale'])->map(fn ($w) => ['min_count' => $w['min'], 'max_count' => $w['max'], 'unit_price' => $w['price']])->all() : null,
-                'purchase_limit_info' => (! empty($d['max_purchase']) || ($d['min_purchase'] ?? 1) > 1)
-                    ? ['min_purchase_limit' => (int) ($d['min_purchase'] ?? 1)] + (! empty($d['max_purchase']) ? ['max_purchase_limit' => ['purchase_limit' => (int) $d['max_purchase']]] : []) : null,
-                'image' => ['image_id_list' => array_values($d['image_ids'])],
-                'video_upload_id' => ! empty($d['video_upload_id']) ? [$d['video_upload_id']] : null,
-                'brand' => ['brand_id' => (int) ($d['brand_id'] ?? 0), 'original_brand_name' => $d['brand_name'] ?? 'NoBrand'],
-                'logistic_info' => collect($channels)->map(fn ($c) => ['logistic_id' => $c['id'], 'enabled' => true])->all(),
-                'attribute_list' => $this->attributeList($d['attributes'] ?? []) ?: null,
-            ], fn ($v) => $v !== null);
-
-            if (! $itemId) {
-                $res = $api->addItem($shop, $item);
-                $itemId = (int) ($res['item_id'] ?? 0);
-                abort_unless($itemId, 422, 'Shopee tidak mengembalikan item_id.');
-            }
-
-            $listings = [];
-            $imageUrl = $this->imageUrl($d['image_ids'][0]);
-            if ($models && ! empty($d['tiers'])) {
-                $tierPayload = collect($d['tiers'])->map(function ($t, $ti) {
-                    $opts = collect($t['options'])->map(function ($o, $oi) use ($t, $ti) {
-                        $row = ['option' => $o];
-                        $imgId = $ti === 0 ? ($t['option_images'][$oi] ?? null) : null;
-                        if ($imgId) {
-                            $row['image'] = ['image_id' => $imgId];
-                        }
-
-                        return $row;
-                    })->all();
-
-                    return ['name' => $t['name'], 'option_list' => $opts];
-                })->all();
-                $modelPayload = collect($models)->map(fn ($m) => array_filter(['tier_index' => $m['index'], 'original_price' => $m['price'], 'seller_stock' => [['stock' => $m['stock']]], 'model_sku' => $m['sku'] ?? null, 'gtin_code' => $gtin], fn ($v) => $v !== null))->all();
-                $tierRes = null;
-                // Shopee often needs ~5s after add_item before init_tier_variation can attach variations to the new item.
-                for ($attempt = 0; $attempt < 4; $attempt++) {
-                    try {
-                        $tierRes = $api->initTierVariation($shop, $itemId, $tierPayload, $modelPayload);
-                        break;
-                    } catch (ShopeeException $e) {
-                        if ($attempt < 3 && preg_match('/still being created|wait \d+ second|item.*not.*found|system busy|try again/i', $e->getMessage())) {
-                            if (! app()->runningUnitTests()) {
-                                sleep(5);
-                            }
-                            continue;
-                        }
-                        throw $e;
-                    }
-                }
-                foreach ($tierRes['model'] ?? [] as $i => $m) {
-                    $src = collect($models)->first(fn ($x) => $x['index'] === ($m['tier_index'] ?? null)) ?? $models[$i] ?? [];
-                    $t0 = $m['tier_index'][0] ?? null;
-                    $optImgId = $t0 !== null ? ($d['tiers'][0]['option_images'][$t0] ?? null) : null;
-                    $modelImage = $optImgId ? $this->imageUrl($optImgId) : $imageUrl;
-                    $listings[] = $this->listing($shop, $product, $itemId, (int) $m['model_id'], $d['name'],
-                        collect($m['tier_index'] ?? [])->map(fn ($ti, $k) => $d['tiers'][$k]['options'][$ti] ?? '')->implode(', '), $src['sku'] ?? null, $src['price'] ?? $d['price'], $src['stock'] ?? 0, $modelImage, $itemStatus, $src['cost_price'] ?? null);
-                }
-            } else {
-                $listings[] = $this->listing($shop, $product, $itemId, 0, $d['name'], null, $d['sku'] ?? null, $d['price'], $d['stock'], $imageUrl, $itemStatus, $d['cost_price'] ?? null);
-            }
         } catch (ShopeeException $e) {
-            return response()->json([
-                'message' => self::translateShopeeError($e->getMessage()),
-                'item_id' => $itemId ?: null,
-            ], 422);
+            abort(422, self::translateShopeeError($e->getMessage()));
         }
-        ActivityLog::record($request->user(), 'marketplace.publish', "Upload \"{$d['name']}\" ke {$shop->shop_name}");
+        abort_if(! $channels, 422, 'Belum ada jasa kirim aktif di toko ini. Aktifkan di Seller Centre → Pengaturan Pengiriman.');
+        if (isset($d['channels'])) {
+            $channels = array_values(array_filter($channels, fn ($c) => in_array($c['name'], $d['channels'], true)));
+            abort_if(! $channels, 422, 'Produk tidak dapat disimpan jika tidak ada jasa kirim yang aktif.');
+        }
+        $models = $d['models'] ?? [];
+        $gtin = $d['gtin'] ?? null;
+        $itemStatus = $scheduled ? 'UNLIST' : ($d['status'] ?? 'NORMAL');
+        $item = array_filter([
+            'item_name' => $d['name'], 'description' => $d['description'], 'category_id' => $d['category_id'],
+            'original_price' => $models ? min(array_column($models, 'price')) : $d['price'],
+            'seller_stock' => [['stock' => $models ? array_sum(array_column($models, 'stock')) : $d['stock']]],
+            'item_sku' => $d['sku'] ?? null,
+            'weight' => round($d['weight'] / 1000, 3),
+            'dimension' => ! empty($d['length']) && ! empty($d['width']) && ! empty($d['height'])
+                ? ['package_length' => $d['length'], 'package_width' => $d['width'], 'package_height' => $d['height']] : null,
+            'item_status' => $itemStatus,
+            'scheduled_publish_time' => $scheduled?->timestamp,
+            'condition' => $d['condition'] ?? 'NEW',
+            'item_dangerous' => isset($d['dangerous']) ? (int) $d['dangerous'] : null,
+            'gtin_code' => $models ? null : $gtin,
+            'pre_order' => ['is_pre_order' => (bool) ($d['pre_order'] ?? false)] + (isset($d['days_to_ship']) ? ['days_to_ship' => $d['days_to_ship']] : []),
+            'wholesale' => ! empty($d['wholesale'])
+                ? collect($d['wholesale'])->map(fn ($w) => ['min_count' => $w['min'], 'max_count' => $w['max'], 'unit_price' => $w['price']])->all() : null,
+            'purchase_limit_info' => (! empty($d['max_purchase']) || ($d['min_purchase'] ?? 1) > 1)
+                ? ['min_purchase_limit' => (int) ($d['min_purchase'] ?? 1)] + (! empty($d['max_purchase']) ? ['max_purchase_limit' => ['purchase_limit' => (int) $d['max_purchase']]] : []) : null,
+            'image' => ['image_id_list' => array_values($d['image_ids'])],
+            'video_upload_id' => ! empty($d['video_upload_id']) ? [$d['video_upload_id']] : null,
+            'brand' => ['brand_id' => (int) ($d['brand_id'] ?? 0), 'original_brand_name' => $d['brand_name'] ?? 'NoBrand'],
+            'logistic_info' => collect($channels)->map(fn ($c) => ['logistic_id' => $c['id'], 'enabled' => true])->all(),
+            'attribute_list' => $this->attributeList($d['attributes'] ?? []) ?: null,
+        ], fn ($v) => $v !== null);
+
+        $tierPayload = [];
+        $modelPayload = [];
+        if ($models && ! empty($d['tiers'])) {
+            $tierPayload = collect($d['tiers'])->map(function ($t, $ti) {
+                $opts = collect($t['options'])->map(function ($o, $oi) use ($t, $ti) {
+                    $row = ['option' => $o];
+                    $imgId = $ti === 0 ? ($t['option_images'][$oi] ?? null) : null;
+                    if ($imgId) {
+                        $row['image'] = ['image_id' => $imgId];
+                    }
+
+                    return $row;
+                })->all();
+
+                return ['name' => $t['name'], 'option_list' => $opts];
+            })->all();
+            $modelPayload = collect($models)->map(fn ($m) => array_filter(['tier_index' => $m['index'], 'original_price' => $m['price'], 'seller_stock' => [['stock' => $m['stock']]], 'model_sku' => $m['sku'] ?? null, 'gtin_code' => $gtin], fn ($v) => $v !== null))->all();
+        }
+
+        return [
+            'd' => $d, 'item' => $item, 'tiers' => $tierPayload, 'models' => $modelPayload,
+            'item_status' => $itemStatus, 'product_id' => $product?->id, 'existing_item_id' => (int) ($d['existing_item_id'] ?? 0),
+        ];
+    }
+
+    /** Simpan listing Pesanin, catat aktivitas, ambil status tayang. Dipakai publish() dan internalFinalize(). */
+    private function finishPublish(User $user, MarketplaceShop $shop, array $p, int $itemId, ?array $tierRes)
+    {
+        $d = $p['d'];
+        $itemStatus = $p['item_status'];
+        $models = $d['models'] ?? [];
+        $product = $p['product_id'] ? Product::where('user_id', $user->id)->find($p['product_id']) : null;
+        $api = new ShopeeClient;
+        $listings = [];
+        $imageUrl = $this->imageUrl($d['image_ids'][0]);
+        if ($models && ! empty($d['tiers'])) {
+            foreach ($tierRes['model'] ?? [] as $i => $m) {
+                $src = collect($models)->first(fn ($x) => $x['index'] === ($m['tier_index'] ?? null)) ?? $models[$i] ?? [];
+                $t0 = $m['tier_index'][0] ?? null;
+                $optImgId = $t0 !== null ? ($d['tiers'][0]['option_images'][$t0] ?? null) : null;
+                $modelImage = $optImgId ? $this->imageUrl($optImgId) : $imageUrl;
+                $listings[] = $this->listing($shop, $product, $itemId, (int) $m['model_id'], $d['name'],
+                    collect($m['tier_index'] ?? [])->map(fn ($ti, $k) => $d['tiers'][$k]['options'][$ti] ?? '')->implode(', '), $src['sku'] ?? null, $src['price'] ?? $d['price'], $src['stock'] ?? 0, $modelImage, $itemStatus, $src['cost_price'] ?? null);
+            }
+        } else {
+            $listings[] = $this->listing($shop, $product, $itemId, 0, $d['name'], null, $d['sku'] ?? null, $d['price'], $d['stock'], $imageUrl, $itemStatus, $d['cost_price'] ?? null);
+        }
+        ActivityLog::record($user, 'marketplace.publish', "Upload \"{$d['name']}\" ke {$shop->shop_name}");
 
         return ['item_id' => $itemId, 'listings' => count($listings), 'shop' => $shop->shop_name, 'status' => $itemStatus]
             + $this->liveStatus($api, $shop, $itemId);
+    }
+
+    /** Service Go → Laravel (rahasia INTERNAL_SECRET). Mengembalikan payload siap kirim + token toko yang segar. */
+    public function internalPrepare(Request $request)
+    {
+        [$user, $shop] = $this->internalShop($request);
+        $req = Request::create('/', 'POST', (array) $request->input('payload', []));
+        $req->setUserResolver(fn () => $user);
+        $p = $this->preparePublish($req, $shop);
+        try {
+            $token = (new ShopeeClient)->freshToken($shop);
+        } catch (ShopeeException $e) {
+            abort(422, self::translateShopeeError($e->getMessage()));
+        }
+
+        return $p + ['token' => $token];
+    }
+
+    /** Service Go → Laravel setelah add_item/init_tier_variation: simpan listing (atau terjemahkan error Shopee). */
+    public function internalFinalize(Request $request)
+    {
+        [$user, $shop] = $this->internalShop($request);
+        $p = (array) $request->input('prepared');
+        $itemId = (int) $request->input('item_id');
+        if ($err = $request->input('error')) {
+            return response()->json(['message' => self::translateShopeeError((string) $err), 'item_id' => $itemId ?: null], 422);
+        }
+        abort_unless($itemId && isset($p['d'], $p['item_status']), 422, 'Data publish tidak lengkap.');
+
+        return $this->finishPublish($user, $shop, $p, $itemId, $request->input('tier_response'));
+    }
+
+    private function internalShop(Request $request): array
+    {
+        $secret = (string) config('services.internal.secret');
+        abort_unless($secret !== '' && hash_equals($secret, (string) $request->header('X-Internal-Secret')), 403, 'Forbidden');
+        $user = User::findOrFail((int) $request->input('user_id'));
+        $shop = MarketplaceShop::where('user_id', $user->id)->where('status', 'active')->findOrFail((int) $request->input('shop_id'));
+
+        return [$user, $shop];
     }
 
     /** Translate common Shopee API English errors into clear Bahasa Indonesia for the seller. */

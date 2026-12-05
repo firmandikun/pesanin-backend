@@ -148,4 +148,7 @@ return [
 
     'frontend_url' => env('FRONTEND_URL', 'http://localhost:3000'),
 
+    // Rahasia bersama service Go ↔ Laravel (endpoint /api/internal/*). Sama dengan INTERNAL_SECRET di collect.env.
+    'internal' => ['secret' => env('INTERNAL_SECRET')],
+
 ];

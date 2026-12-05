@@ -1140,6 +1140,15 @@ class ShopeeClient
     }
 
     /** Access tokens live ~4 hours; refresh 5 minutes early. Refresh tokens live 30 days. */
+    /** Token akses yang masih berlaku ≥5 menit (di-refresh di sini kalau perlu). Untuk service Go: hanya Laravel yang me-refresh. */
+    public function freshToken(MarketplaceShop $shop): array
+    {
+        $this->ensureFreshToken($shop);
+        $shop->refresh();
+
+        return ['access_token' => $shop->access_token, 'expires_at' => $shop->access_expires_at?->toIso8601String(), 'shop_id' => (int) $shop->shop_id];
+    }
+
     private function ensureFreshToken(MarketplaceShop $shop): void
     {
         if ($shop->is_demo) {
