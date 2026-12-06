@@ -140,6 +140,8 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
     Route::get('/followup-variables', fn () => \App\Support\DefaultTemplates::VARIABLES);
 
     Route::get('/dashboard', [ReportController::class, 'dashboard']);
+    Route::get('/sales-target', [\App\Http\Controllers\Api\SalesTargetController::class, 'show']);
+    Route::put('/sales-target', [\App\Http\Controllers\Api\SalesTargetController::class, 'update'])->middleware('throttle:30,1');
     Route::get('/reports/sales', [ReportController::class, 'sales']);
     Route::get('/reports/statistics', [ReportController::class, 'statistics']);
     Route::get('/reports/profit', [ReportController::class, 'profit']);

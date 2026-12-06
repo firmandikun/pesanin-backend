@@ -562,6 +562,23 @@ Artisan::command('report:daily-summary {--user= : Only this user id}', function 
 })->purpose('Send each seller yesterday\'s profit summary');
 \Illuminate\Support\Facades\Schedule::command('report:daily-summary')->dailyAt('07:00')->timezone('Asia/Jakarta')->withoutOverlapping();
 
+// Target penjualan: at 10:00 WIB, sellers whose monthly target is behind get a nudge with what to do today.
+Artisan::command('report:sales-target {--user= : Only this user id}', function () {
+    $users = \App\Models\User::whereNull('suspended_at')
+        ->whereIn('id', \App\Models\SalesTarget::where('month', \App\Support\SalesTargets::month())->select('user_id'))
+        ->when($this->option('user'), fn ($q, $id) => $q->whereKey($id));
+    $n = 0;
+    foreach ($users->get() as $user) {
+        try {
+            $n += \App\Support\SalesTargets::alert($user) ? 1 : 0;
+        } catch (\Throwable $e) {
+            $this->warn("Target user {$user->id}: {$e->getMessage()}");
+        }
+    }
+    $this->info("Pengingat target terkirim: {$n}");
+})->purpose('Nudge sellers whose monthly sales target is behind');
+\Illuminate\Support\Facades\Schedule::command('report:sales-target')->dailyAt('10:00')->timezone('Asia/Jakarta')->withoutOverlapping(30);
+
 // Pengingat HPP kosong: Monday 09:00 WIB, variants sold last week without HPP (switch: Pengaturan → Notifikasi).
 Artisan::command('marketplace:hpp-reminder', function () {
     $n = 0;
