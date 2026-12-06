@@ -11,6 +11,16 @@ class Product extends Model
 {
     use SoftDeletes;
 
+    protected static function booted(): void
+    {
+        // A new HPP changes laba bersih: the sales target card must not keep the old figure.
+        static::saved(function (Product $p) {
+            if ($p->wasChanged('cost_price')) {
+                \App\Support\SalesTargets::forget((int) $p->user_id);
+            }
+        });
+    }
+
     protected $guarded = ['id', 'user_id', 'views'];
 
     protected function casts(): array

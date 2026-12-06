@@ -7,6 +7,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Expense extends Model
 {
+    protected static function booted(): void
+    {
+        // Pengeluaran is part of laba bersih: refresh the sales target card.
+        static::saved(fn (Expense $e) => \App\Support\SalesTargets::forget((int) $e->user_id));
+        static::deleted(fn (Expense $e) => \App\Support\SalesTargets::forget((int) $e->user_id));
+    }
+
     /** category => [label, cuts profit?]. Ads live in AdSpend (synced from Shopee or entered by hand). */
     public const CATEGORIES = [
         'operational' => ['Biaya Operasional', true],

@@ -52,6 +52,17 @@ class SalesTargets
         return self::pace($user, $now);
     }
 
+    /**
+     * HPP, an expense or another input of the profit figures changed: drop the cached pacing so the target card shows
+     * the new laba bersih right away instead of after the hourly refresh.
+     */
+    public static function forget(int $userId): void
+    {
+        $today = now()->setTimezone(Dates::TZ)->toDateString();
+        Cache::forget("sales_target:base:{$userId}:{$today}");
+        Cache::forget("sales_target:pace:{$userId}:".self::month());
+    }
+
     private static function cacheKey(User $user, ?Carbon $now = null): string
     {
         return "sales_target:pace:{$user->id}:".self::month($now);

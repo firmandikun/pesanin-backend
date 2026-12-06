@@ -92,6 +92,20 @@ class MissingCostTest extends TestCase
         $this->assertSame([$master->id, 'KAOS-HTM', 40000], [$l->stock_master_id, $l->sku, (int) $l->cost_price]);
     }
 
+    public function test_new_hpp_drops_the_cached_sales_target_figures(): void
+    {
+        $l = $this->listing(1);
+        $today = now()->setTimezone(\App\Support\Dates::TZ)->toDateString();
+        $month = \App\Support\SalesTargets::month();
+        \Illuminate\Support\Facades\Cache::put("sales_target:base:{$this->seller->id}:{$today}", ['stale' => true], 3600);
+        \Illuminate\Support\Facades\Cache::put("sales_target:pace:{$this->seller->id}:{$month}", ['stale' => true], 120);
+
+        $this->postJson('/api/marketplace/listings/missing-cost', ['items' => [['type' => 'listing', 'id' => $l->id, 'cost_price' => 21000]]])->assertOk();
+
+        $this->assertNull(\Illuminate\Support\Facades\Cache::get("sales_target:base:{$this->seller->id}:{$today}"));
+        $this->assertNull(\Illuminate\Support\Facades\Cache::get("sales_target:pace:{$this->seller->id}:{$month}"));
+    }
+
     public function test_cannot_touch_another_sellers_listing(): void
     {
         $other = User::factory()->create();

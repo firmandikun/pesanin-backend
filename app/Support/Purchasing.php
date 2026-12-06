@@ -86,6 +86,7 @@ class Purchasing
                     StockMovement::create(['stock_master_id' => $m->id, 'kind' => 'purchase', 'qty' => $i->qty, 'stock_after' => $stock, 'note' => "Barang masuk {$po->number}"]);
                     $m->update(['stock' => $stock, 'push_pending' => true]);
                     MarketplaceListing::where('stock_master_id', $m->id)->update(['cost_price' => $hpp]);
+                    SalesTargets::forget((int) $po->user_id);
                     $out[] = ['name' => $i->name, 'qty' => $i->qty, 'stock_after' => $stock, 'hpp_before' => $before, 'hpp_after' => $hpp];
                 } elseif ($i->product_id && ($p = Product::where('user_id', $po->user_id)->lockForUpdate()->find($i->product_id))) {
                     $before = (int) $p->cost_price;

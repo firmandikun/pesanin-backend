@@ -157,6 +157,9 @@ class MissingCost
                 $saved++;
             } elseif ($it['type'] === 'product') {
                 $updated = Product::where('user_id', $user->id)->whereKey((int) $it['id'])->update(['cost_price' => $cost]);
+                if ($updated) {
+                    SalesTargets::forget($user->id);
+                }
                 $saved += $updated;
             }
         }

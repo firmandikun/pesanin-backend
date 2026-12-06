@@ -64,6 +64,7 @@ class MasterStock
                 MarketplaceListing::where('stock_master_id', $master->id)
                     ->where(fn ($w) => $w->whereNull('cost_price')->orWhere('cost_price', '<=', 0))
                     ->update(['cost_price' => $hpp]);
+                SalesTargets::forget((int) $master->user_id);
             }
         }
 
@@ -125,6 +126,7 @@ class MasterStock
         $master->listings()
             ->where(fn ($w) => $w->whereNull('cost_price')->orWhere('cost_price', '<=', 0))
             ->update(['cost_price' => $hpp]);
+        SalesTargets::forget((int) $master->user_id);
     }
 
     /** Set the stock by hand (stock opname / restock / return); recorded in the history and pushed to every shop. */
