@@ -62,6 +62,18 @@ class MissingCostTest extends TestCase
         $this->assertSame(['listing', 3, 2, null], [$r['rows'][0]['type'], $r['rows'][0]['qty'], $r['rows'][0]['orders'], $r['rows'][0]['sku']]);
     }
 
+    public function test_report_period_shows_earlier_days(): void
+    {
+        $this->listing(1);
+        $this->order('SN1', 1);
+        Order::where('external_order_sn', 'SN1')->update(['created_at' => now()->subDay()]);
+        $yesterday = now()->setTimezone(\App\Support\Dates::TZ)->subDay()->toDateString();
+
+        $this->assertSame(0, $this->getJson('/api/marketplace/listings/missing-cost?days=1')->json('orders'));
+        $r = $this->getJson("/api/marketplace/listings/missing-cost?from={$yesterday}&to={$yesterday}&channel=shopee")->assertOk()->json();
+        $this->assertSame([1, $yesterday], [$r['orders'], $r['from']]);
+    }
+
     public function test_saves_hpp(): void
     {
         $l = $this->listing(1);

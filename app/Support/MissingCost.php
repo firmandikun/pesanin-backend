@@ -20,9 +20,9 @@ use Throwable;
 class MissingCost
 {
     /** Same orders and the same cost lookup as the dashboard's profit figures (Analytics::breakdown). */
-    public static function rows(User $user, Carbon $from, Carbon $to): array
+    public static function rows(User $user, Carbon $from, Carbon $to, ?string $channel = null, ?int $shopId = null): array
     {
-        $orders = Analytics::salesQuery($user, $from, $to)->get(['id', 'channel', 'status', 'external_status', 'marketplace_shop_id', 'product_id', 'store_id', 'items', 'quantity', 'total']);
+        $orders = Analytics::salesQuery($user, $from, $to, $channel, $shopId)->get(['id', 'channel', 'status', 'external_status', 'marketplace_shop_id', 'product_id', 'store_id', 'items', 'quantity', 'total']);
         $productCost = Product::withTrashed()->where('user_id', $user->id)->where('cost_price', '>', 0)->pluck('cost_price', 'id')->all();
         $listings = MarketplaceListing::where('user_id', $user->id)->with('shop:id,shop_name')->get()
             ->keyBy(fn ($l) => "{$l->marketplace_shop_id}:{$l->item_id}:".(int) $l->model_id);
