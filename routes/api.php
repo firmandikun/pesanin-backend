@@ -352,6 +352,9 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
         Route::get('/{master}/movements', 'movements');
         Route::delete('/{master}', 'destroy');
     });
+    // Dashboard "pesanan tanpa HPP": the products behind it, HPP + SKU (joins Stok Master when that SKU exists).
+    Route::get('/marketplace/listings/missing-cost', [\App\Http\Controllers\Api\MissingCostController::class, 'index'])->middleware('throttle:60,1');
+    Route::post('/marketplace/listings/missing-cost', [\App\Http\Controllers\Api\MissingCostController::class, 'save'])->middleware('throttle:20,1');
     Route::put('/marketplace/listings/{listing}/cost', [MarketplaceController::class, 'cost']);
     Route::get('/marketplace/listing-costs', [MarketplaceController::class, 'costGroups']);
     Route::post('/marketplace/listing-costs', [MarketplaceController::class, 'bulkCost']);
