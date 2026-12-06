@@ -118,6 +118,23 @@ class MissingCostTest extends TestCase
         $this->assertNull(\Illuminate\Support\Facades\Cache::get("sales_target:pace:{$this->seller->id}:{$month}"));
     }
 
+    public function test_bulk_hpp_by_name_shows_sku_and_can_give_one(): void
+    {
+        $master = new StockMaster(['sku' => 'KBL-20', 'name' => 'Kabel 20m', 'stock' => 12]);
+        $master->user_id = $this->seller->id;
+        $master->save();
+        $this->listing(1, ['sku' => 'SAKLAR-1']);
+        $l = $this->listing(2);
+
+        $g = collect($this->getJson('/api/marketplace/listing-costs?by=name')->assertOk()->json('groups'))->keyBy('key');
+        $this->assertSame([['SAKLAR-1'], 0], [$g['Produk 1']['skus'], $g['Produk 1']['no_sku']]);
+        $this->assertSame([[], 1], [$g['Produk 2']['skus'], $g['Produk 2']['no_sku']]);
+
+        $r = $this->postJson('/api/marketplace/listing-costs', ['by' => 'name', 'items' => [['key' => 'Produk 2', 'sku' => 'kbl-20']]])->assertOk()->json();
+        $this->assertSame([0, 1, []], [$r['updated'], $r['skus'], $r['failed']]);
+        $this->assertSame(['KBL-20', $master->id], [$l->fresh()->sku, $l->fresh()->stock_master_id]);
+    }
+
     public function test_cannot_touch_another_sellers_listing(): void
     {
         $other = User::factory()->create();

@@ -43,7 +43,7 @@ class MissingCost
                 foreach ($o->items ?? [] as $i) {
                     $exact = $listings["{$o->marketplace_shop_id}:".($i['item_id'] ?? 0).':'.($i['model_id'] ?? 0)] ?? null;
                     $parent = $listings["{$o->marketplace_shop_id}:".($i['item_id'] ?? 0).':0'] ?? null;
-                    if ($hasCost($exact) || $hasCost($parent) || isset($productCost[$i['product_id'] ?? 0])) {
+                    if ($hasCost($exact) || $hasCost($parent) || isset($productCost[$i['product_id'] ?? 0]) || ! empty($i['cost_price'])) {
                         continue;
                     }
                     $l = $exact ?? $parent;

@@ -711,6 +711,7 @@ class MarketplaceController extends Controller
     public function listings(Request $request)
     {
         $q = MarketplaceListing::where('user_id', $request->user()->id)
+            ->where('status', '!=', \App\Support\Shopee\DeletedListings::STATUS)
             ->with(['shop:id,shop_name,shop_id,is_demo', 'product:id,name,sku,cost_price,stock,track_stock'])
             ->when($request->query('shop_id'), fn ($qq, $v) => $qq->where('marketplace_shop_id', $v))
             ->when($request->query('status'), fn ($qq, $v) => $v === 'BANNED'
@@ -732,6 +733,7 @@ class MarketplaceController extends Controller
             ->orderBy('name')->orderBy('model_name');
 
         $base = MarketplaceListing::where('user_id', $request->user()->id)
+            ->where('status', '!=', \App\Support\Shopee\DeletedListings::STATUS)
             ->when($request->query('shop_id'), fn ($qq, $v) => $qq->where('marketplace_shop_id', $v));
 
         // Paginate by Shopee product (shop + item), not by variation, so a product's variations stay together.
@@ -800,7 +802,8 @@ class MarketplaceController extends Controller
     public function costGroups(Request $request)
     {
         $by = $request->validate(['by' => 'required|in:sku,name'])['by'];
-        $listings = MarketplaceListing::where('user_id', $request->user()->id)->with('shop:id,shop_name')->get();
+        $listings = MarketplaceListing::where('user_id', $request->user()->id)->where('status', '!=', \App\Support\Shopee\DeletedListings::STATUS)
+            ->with(['shop:id,shop_name', 'stockMaster:id,stock'])->get();
         $key = fn ($l) => $by === 'sku' ? ($l->sku ?: null) : trim($l->name.($l->model_name ? ' · '.$l->model_name : ''));
         // Units sold in the last 30 days, so the products that move the profit numbers most can be filled first.
         $sold = \App\Support\MarginCheck::sold($request->user(), $listings->pluck('marketplace_shop_id')->unique()->values()->all(), 30);
@@ -814,13 +817,19 @@ class MarketplaceController extends Controller
                 'price' => (int) $g->min('price'), 'image' => $g->first()->image,
                 'example' => trim($g->first()->name.($g->first()->model_name ? ' · '.$g->first()->model_name : '')),
                 'cost_price' => $costs->count() === 1 ? (int) $costs[0] : null, 'mixed' => $costs->count() > 1,
+                // SKU already on these listings, and how many still have none (a SKU can be given here).
+                'skus' => $g->pluck('sku')->filter()->unique()->values()->take(3),
+                'no_sku' => $g->filter(fn ($l) => ! $l->sku && $l->status === 'NORMAL')->count(),
+                'master_stock' => $g->first(fn ($l) => $l->stock_master_id)?->stockMaster?->stock,
             ];
         });
+        $masters = \App\Models\StockMaster::where('user_id', $request->user()->id)->get(['id', 'sku', 'name', 'stock']);
 
         return [
             'by' => $by,
             'groups' => $groups->except([''])->sortBy('key')->values(),
             'without_key' => $groups[''] ['listings'] ?? 0,
+            'masters' => $masters->map(fn ($m) => ['id' => $m->id, 'sku' => $m->sku, 'name' => $m->name, 'stock' => (int) $m->stock, 'hpp' => null])->values(),
         ];
     }
 
@@ -832,20 +841,40 @@ class MarketplaceController extends Controller
             'items' => 'required|array|min:1|max:500',
             'items.*.key' => 'required|string|max:255',
             'items.*.cost_price' => 'nullable|integer|min:0|max:1000000000',
-        ]);
-        $listings = MarketplaceListing::where('user_id', $request->user()->id)->get();
+            'items.*.sku' => ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9._\/-]+$/'],
+        ], ['items.*.sku.regex' => 'SKU hanya boleh huruf, angka, titik, garis miring, strip dan garis bawah (tanpa spasi).']);
+        $listings = MarketplaceListing::where('user_id', $request->user()->id)->where('status', '!=', \App\Support\Shopee\DeletedListings::STATUS)->get();
         $updated = 0;
+        $skus = [];
         foreach ($data['items'] as $item) {
             $match = $listings->filter(fn ($l) => $data['by'] === 'sku'
                 ? $l->sku === $item['key']
                 : trim($l->name.($l->model_name ? ' · '.$l->model_name : '')) === $item['key']);
-            foreach ($match as $l) {
-                $l->update(['cost_price' => $item['cost_price'] ?: null]);
-                $updated++;
+            // HPP only when sent: a row with just a new SKU keeps its HPP.
+            if (array_key_exists('cost_price', $item) && ($item['cost_price'] || empty($item['sku']))) {
+                foreach ($match as $l) {
+                    $l->update(['cost_price' => $item['cost_price'] ?: null]);
+                    $updated++;
+                }
+            }
+            // New SKU for the listings of this product that have none (written to Shopee; joins Stok Master if it exists).
+            if (! empty($item['sku'])) {
+                foreach ($match->filter(fn ($l) => ! $l->sku && $l->status === 'NORMAL') as $l) {
+                    $skus[$l->id] = strtoupper(trim($item['sku']));
+                }
+            }
+        }
+        $res = ['updated' => $updated, 'skus' => 0, 'failed' => []];
+        if ($skus) {
+            $r = (new \App\Support\Shopee\SkuGenerator)->save($request->user()->id, $skus);
+            $res['skus'] = count(array_diff_key($skus, $r['failed']));
+            $names = $listings->keyBy('id');
+            foreach ($r['failed'] as $id => $msg) {
+                $res['failed'][] = trim(($names[$id]->name ?? "Listing {$id}").' · '.($names[$id]->model_name ?? '')," ·").": {$msg}";
             }
         }
 
-        return ['updated' => $updated];
+        return $res;
     }
 
     public function stock(Request $request, MarketplaceListing $listing)

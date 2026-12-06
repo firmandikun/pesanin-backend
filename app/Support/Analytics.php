@@ -570,7 +570,9 @@ class Analytics
     {
         return self::$listingCosts[$o->marketplace_shop_id.':'.($i['item_id'] ?? 0).':'.($i['model_id'] ?? 0)]
             ?? self::$listingCosts[$o->marketplace_shop_id.':'.($i['item_id'] ?? 0).':0']
-            ?? $costs[$i['product_id'] ?? 0] ?? null;
+            ?? $costs[$i['product_id'] ?? 0]
+            // HPP kept on the order when its Shopee product was deleted (DeletedListings).
+            ?? (! empty($i['cost_price']) ? (int) $i['cost_price'] : null);
     }
 
     /**

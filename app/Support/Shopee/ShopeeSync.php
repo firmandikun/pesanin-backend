@@ -194,9 +194,9 @@ class ShopeeSync
         $stale = MarketplaceListing::where('marketplace_shop_id', $shop->id);
         if ($syncedItemIds) {
             $stale->whereNotIn('item_id', array_values(array_unique($syncedItemIds)));
-            $stale->delete();
+            DeletedListings::remove($shop->id, $stale->distinct()->pluck('item_id')->all());
         } elseif (isset($page['total_count']) && (int) $page['total_count'] === 0) {
-            $stale->delete();
+            DeletedListings::remove($shop->id, $stale->distinct()->pluck('item_id')->all());
         }
 
         $shop->update(['products_synced_at' => now(), 'last_error' => null]);
@@ -206,6 +206,12 @@ class ShopeeSync
 
     private function upsertItem(MarketplaceShop $shop, array $item, array $skuMap, ?array $prefetchedModels = null): int
     {
+        // Deleted by the seller in Shopee: gone from Pesanin too (its HPP stays on past orders).
+        if (($item['item_status'] ?? '') === DeletedListings::STATUS) {
+            DeletedListings::remove($shop->id, [(int) $item['item_id']]);
+
+            return 0;
+        }
         $image = $item['image']['image_url_list'][0] ?? null;
         // Parent (item-level) SKU, shown as "SKU Induk". Variation rows carry it alongside their own model SKU.
         $itemSku = ($item['item_sku'] ?? '') ?: null;
