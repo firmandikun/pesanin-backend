@@ -222,7 +222,9 @@ class AdminController extends Controller
         return [
             'tracks' => Plans::TRACKS,
             'catalog' => collect(Plans::TRACKS)->mapWithKeys(fn ($label, $t) => [$t => collect(Plans::all($t))->map(fn ($p, $id) => ['id' => $id, 'name' => $p['name'], 'monthly' => $p['monthly'], 'limits' => $p['limits'],
-                'default' => ['name' => Plans::CATALOG[$t][$id]['name'], 'monthly' => Plans::CATALOG[$t][$id]['monthly'], 'limits' => Plans::CATALOG[$t][$id]['limits']]])->values()]),
+                'desc' => $p['desc'], 'features' => $p['features'], 'highlight' => $p['highlight'],
+                'default' => ['name' => Plans::CATALOG[$t][$id]['name'], 'monthly' => Plans::CATALOG[$t][$id]['monthly'], 'limits' => Plans::CATALOG[$t][$id]['limits'],
+                    'desc' => Plans::CATALOG[$t][$id]['desc'] ?? '', 'features' => Plans::CATALOG[$t][$id]['features'] ?? [], 'highlight' => (bool) (Plans::CATALOG[$t][$id]['highlight'] ?? false)]])->values()]),
             'plans' => collect(Plans::all('marketplace'))->map(fn ($p, $id) => ['id' => $id, 'name' => $p['name'], 'monthly' => $p['monthly'], 'limits' => $p['limits'],
                 'default' => ['name' => Plans::PLANS[$id]['name'], 'monthly' => Plans::PLANS[$id]['monthly'], 'limits' => Plans::PLANS[$id]['limits']]])->values(),
             'limit_labels' => collect(array_keys(Plans::PLANS['gratis']['limits']))->mapWithKeys(fn ($k) => [$k => Plans::LABELS[$k]]),
@@ -238,6 +240,8 @@ class AdminController extends Controller
         $data = $request->validate([
             'catalog' => 'sometimes|array', 'catalog.*' => 'array', 'catalog.*.*.name' => 'required|string|max:30', 'catalog.*.*.monthly' => 'required|integer|min:0|max:1000000000',
             'catalog.*.*.limits' => 'required|array', 'catalog.*.*.limits.*' => 'nullable|integer|min:0|max:100000000',
+            'catalog.*.*.desc' => 'nullable|string|max:160', 'catalog.*.*.features' => 'nullable|array|max:10', 'catalog.*.*.features.*' => 'nullable|string|max:80',
+            'catalog.*.*.highlight' => 'nullable|boolean',
             'features' => 'sometimes|array', 'features.*' => ['required', Rule::in(array_keys(Plans::PLANS))],
             'site' => 'sometimes|array', 'site.registration_open' => 'boolean', 'site.notice' => 'nullable|string|max:300',
             'site.notice_tone' => 'in:info,warning,success', 'site.whatsapp' => ['nullable', 'regex:/^62\d{8,14}$/'], 'site.email' => 'nullable|email',
@@ -245,11 +249,18 @@ class AdminController extends Controller
             'sidebar' => 'sometimes|array', 'sidebar.*' => 'boolean',
         ]);
         if (isset($data['catalog'])) {
+            $prev = \App\Models\PlatformSetting::read('plans_v2', []) ?: [];
             $out = [];
             foreach (array_intersect_key($data['catalog'], Plans::TRACKS) as $t => $plans) {
                 foreach (array_intersect_key($plans, Plans::PLANS) as $id => $p) {
                     $out[$t][$id] = ['name' => $p['name'], 'monthly' => $id === 'gratis' ? 0 : $p['monthly'],
-                        'limits' => array_intersect_key($p['limits'], array_flip($limitKeys))];
+                        'limits' => array_intersect_key($p['limits'], array_flip($limitKeys))]
+                        // Pricing copy: what was sent, else what was saved before (a request without it keeps it).
+                        + array_filter([
+                            'desc' => $p['desc'] ?? $prev[$t][$id]['desc'] ?? null,
+                            'features' => $p['features'] ?? $prev[$t][$id]['features'] ?? null,
+                            'highlight' => array_key_exists('highlight', $p) ? (bool) $p['highlight'] : ($prev[$t][$id]['highlight'] ?? null),
+                        ], fn ($v) => $v !== null);
                 }
             }
             \App\Models\PlatformSetting::write('plans_v2', $out);

@@ -54,9 +54,11 @@ class ContentController extends Controller
             // Two-track price list for the pricing page (Marketplace vs Social & Web) + Enterprise "mulai dari".
             'pricing' => [
                 'tracks' => \App\Support\Plans::TRACKS, 'yearly_discount' => \App\Support\Plans::YEARLY_DISCOUNT, 'addon_discount' => \App\Support\Plans::ADDON_DISCOUNT,
-                'catalog' => collect(\App\Support\Plans::TRACKS)->mapWithKeys(fn ($l, $t) => [$t => collect(\App\Support\Plans::all($t))->map(fn ($p, $id) => [
-                    'id' => $id, 'name' => $p['name'], 'monthly' => $p['monthly'], 'yearly' => \App\Support\Plans::price($id, 'yearly', $t), 'limits' => $p['limits'],
-                ])->values()]),
+                'coming_soon' => \App\Support\Plans::COMING_SOON,
+                // Name, price, quotas, description, feature lines and "Terpopuler" all come from the database
+                // (Console → Paket & Fitur), the same data the billing page shows.
+                'catalog' => collect(\App\Support\Plans::TRACKS)->mapWithKeys(fn ($l, $t) => [$t => collect(\App\Support\Plans::all($t))
+                    ->map(fn ($p, $id) => \App\Support\Plans::publicCard($id, $p, $t))->values()]),
             ],
             'sidebar' => \App\Support\SidebarConfig::visible(),
         ];

@@ -94,6 +94,20 @@ class Midtrans
         ]);
     }
 
+    /**
+     * What the checkout page needs to open the Snap popup for a buyer's unpaid order (paid through Pesanin's
+     * account), or null: then the page falls back to the hosted payment link. The client key is public by design.
+     */
+    public static function popupFor(Order $order): ?array
+    {
+        $key = config('services.midtrans.client_key');
+        if (! $key || ! $order->payment_ref || $order->payment_status === 'paid' || $order->payment_via !== 'platform') {
+            return null;
+        }
+
+        return ['token' => $order->payment_ref, 'client_key' => $key, 'production' => (bool) config('services.midtrans.production')];
+    }
+
     /** Midtrans order_id allows only letters, digits, - _ ~ . so "INV/PSN/…" becomes "INV-PSN-…". */
     public static function invoiceOrderId(SubscriptionInvoice $invoice): string
     {

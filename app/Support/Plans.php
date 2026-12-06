@@ -28,24 +28,55 @@ class Plans
     /** Second track as add-on: this % off its price. */
     public const ADDON_DISCOUNT = 30;
 
+    /**
+     * Tracks not on sale yet ("Segera hadir"): shown on the pricing pages but can't be bought, and no add-on
+     * either. Stores already on such a track can still renew it. Remove a track from here to open it.
+     */
+    public const COMING_SOON = ['social'];
+
+    public static function addonOnSale(): bool
+    {
+        return self::COMING_SOON === [];
+    }
+
     /** Kept for the yearly toggle in older pages: 12 months at YEARLY_DISCOUNT% off. */
     public const YEARLY_MONTHS_PAID = 9.6;
 
     /** Price list and quotas per track. Enterprise is a custom contract (price per store, set by Pesanin). */
     public const CATALOG = [
         'marketplace' => [
-            'gratis' => ['name' => 'Gratis', 'rank' => 0, 'monthly' => 0, 'limits' => ['orders' => 100, 'products' => 3, 'landing_pages' => 1, 'domains' => 0, 'team' => 1, 'shops' => 1, 'research' => 5, 'broadcast' => 100]],
-            'starter' => ['name' => 'Starter', 'rank' => 1, 'monthly' => 79000, 'limits' => ['orders' => 1500, 'products' => 20, 'landing_pages' => 2, 'domains' => 0, 'team' => 2, 'shops' => 2, 'research' => 20, 'broadcast' => 500]],
-            'bisnis' => ['name' => 'Bisnis', 'rank' => 2, 'monthly' => 169000, 'limits' => ['orders' => 10000, 'products' => 50, 'landing_pages' => 5, 'domains' => 1, 'team' => 5, 'shops' => 5, 'research' => 100, 'broadcast' => 2000]],
-            'pro' => ['name' => 'Pro', 'rank' => 3, 'monthly' => 349000, 'limits' => ['orders' => 30000, 'products' => null, 'landing_pages' => 10, 'domains' => 3, 'team' => 20, 'shops' => 15, 'research' => 300, 'broadcast' => 10000]],
-            'enterprise' => ['name' => 'Enterprise', 'rank' => 4, 'monthly' => 1500000, 'limits' => ['orders' => null, 'products' => null, 'landing_pages' => null, 'domains' => null, 'team' => null, 'shops' => null, 'research' => null, 'broadcast' => null]],
+            'gratis' => ['name' => 'Gratis', 'rank' => 0, 'monthly' => 0, 'limits' => ['orders' => 100, 'products' => 3, 'landing_pages' => 1, 'domains' => 0, 'team' => 1, 'shops' => 1, 'research' => 5, 'broadcast' => 100],
+                'desc' => 'Untuk menguji akurasi potongan & laba bersih pertama.',
+                'features' => ['Maks. {orders} order/bln', '{shops} Toko Shopee', 'Baca 20+ potongan & HPP dasar']],
+            'starter' => ['name' => 'Starter', 'rank' => 1, 'monthly' => 149000, 'limits' => ['orders' => 1500, 'products' => 20, 'landing_pages' => 2, 'domains' => 0, 'team' => 2, 'shops' => 2, 'research' => 20, 'broadcast' => 500],
+                'desc' => 'Untuk solo seller aktif yang ingin berhenti rekap manual.',
+                'features' => ['Maks. {orders} order/bln', '{shops} Toko Shopee', 'HPP massal & profit per SKU', 'Pantau Shopee Ads (+PPN)', 'Ekspor Excel & PDF', 'Dan lain-lainnya']],
+            'bisnis' => ['name' => 'Bisnis', 'rank' => 2, 'monthly' => 289000, 'limits' => ['orders' => 10000, 'products' => 50, 'landing_pages' => 5, 'domains' => 1, 'team' => 5, 'shops' => 5, 'research' => 100, 'broadcast' => 2000],
+                'desc' => 'Pilihan utama UMKM bertumbuh dengan tim operasional.', 'highlight' => true,
+                'features' => ['Maks. {orders} order/bln', '{shops} Toko Shopee', '{team} Anggota Tim (hak akses per peran)', 'Pencatatan Pengeluaran & Arus Kas', 'Inbox Chat Shopee', 'Dan lain-lainnya']],
+            'pro' => ['name' => 'Pro', 'rank' => 3, 'monthly' => 439000, 'limits' => ['orders' => 30000, 'products' => null, 'landing_pages' => 10, 'domains' => 3, 'team' => 10, 'shops' => 10, 'research' => 300, 'broadcast' => 10000],
+                'desc' => 'Untuk seller volume tinggi dengan banyak toko & anggota tim.',
+                'features' => ['Maks. {orders} order/bln', '{shops} Toko Shopee', '{team} Anggota Tim', 'Riset Produk & Prioritas Sinkronisasi', 'Grup Support VIP', 'Dan lain-lainnya']],
+            'enterprise' => ['name' => 'Enterprise', 'rank' => 4, 'monthly' => 1500000, 'limits' => ['orders' => null, 'products' => null, 'landing_pages' => null, 'domains' => null, 'team' => null, 'shops' => null, 'research' => null, 'broadcast' => null],
+                'desc' => 'Untuk big seller dengan kontrak & kebutuhan khusus.',
+                'features' => ['Pesanan, toko & tim tanpa batas', 'Akses Agentic penuh', 'SLA khusus & grup support VIP']],
         ],
         'social' => [
-            'gratis' => ['name' => 'Gratis', 'rank' => 0, 'monthly' => 0, 'limits' => ['orders' => 50, 'products' => 1, 'landing_pages' => 1, 'domains' => 0, 'team' => 1, 'shops' => 0, 'research' => 5, 'broadcast' => 100]],
-            'starter' => ['name' => 'Starter', 'rank' => 1, 'monthly' => 99000, 'limits' => ['orders' => 1000, 'products' => 20, 'landing_pages' => 5, 'domains' => 1, 'team' => 2, 'shops' => 0, 'research' => 20, 'broadcast' => 2000]],
-            'bisnis' => ['name' => 'Bisnis', 'rank' => 2, 'monthly' => 199000, 'limits' => ['orders' => 10000, 'products' => null, 'landing_pages' => null, 'domains' => 3, 'team' => 5, 'shops' => 0, 'research' => 100, 'broadcast' => 20000]],
-            'pro' => ['name' => 'Pro', 'rank' => 3, 'monthly' => 399000, 'limits' => ['orders' => 30000, 'products' => null, 'landing_pages' => null, 'domains' => 10, 'team' => 20, 'shops' => 0, 'research' => 300, 'broadcast' => 100000]],
-            'enterprise' => ['name' => 'Enterprise', 'rank' => 4, 'monthly' => 1500000, 'limits' => ['orders' => null, 'products' => null, 'landing_pages' => null, 'domains' => null, 'team' => null, 'shops' => null, 'research' => null, 'broadcast' => null]],
+            'gratis' => ['name' => 'Gratis', 'rank' => 0, 'monthly' => 0, 'limits' => ['orders' => 50, 'products' => 1, 'landing_pages' => 1, 'domains' => 0, 'team' => 1, 'shops' => 0, 'research' => 5, 'broadcast' => 100],
+                'desc' => 'Untuk pemula yang jualan lewat WhatsApp & Instagram.',
+                'features' => ['Maks. {orders} order/bln', '{landing_pages} link checkout & landing page', 'Cek ongkir otomatis & COD', 'Watermark Pesanin']],
+            'starter' => ['name' => 'Starter', 'rank' => 1, 'monthly' => 99000, 'limits' => ['orders' => 1000, 'products' => 20, 'landing_pages' => 5, 'domains' => 1, 'team' => 2, 'shops' => 0, 'research' => 20, 'broadcast' => 2000],
+                'desc' => 'Untuk pengiklan pemula & dropshipper.',
+                'features' => ['Maks. {orders} order/bln', '{landing_pages} landing page · {domains} custom domain', 'QRIS / VA & COD KiriminAja', 'Pixel Meta, TikTok & Google', 'WhatsApp Rotator']],
+            'bisnis' => ['name' => 'Bisnis', 'rank' => 2, 'monthly' => 199000, 'limits' => ['orders' => 10000, 'products' => null, 'landing_pages' => null, 'domains' => 3, 'team' => 5, 'shops' => 0, 'research' => 100, 'broadcast' => 20000],
+                'desc' => 'Untuk pemain Meta Ads aktif dengan tim CS.', 'highlight' => true,
+                'features' => ['Maks. {orders} order/bln', 'Landing page {landing_pages} · {domains} domain', 'Kupon, order bump & afiliasi', 'Laporan Meta Ads & laba', '{team} anggota tim · tanpa watermark']],
+            'pro' => ['name' => 'Pro', 'rank' => 3, 'monthly' => 399000, 'limits' => ['orders' => 30000, 'products' => null, 'landing_pages' => null, 'domains' => 10, 'team' => 20, 'shops' => 0, 'research' => 300, 'broadcast' => 100000],
+                'desc' => 'Untuk brand DTC & tim yang scale iklan.',
+                'features' => ['Maks. {orders} order/bln', '{domains} custom domain', '{team} anggota tim', 'Broadcast WhatsApp resmi Meta', 'Multi-gudang']],
+            'enterprise' => ['name' => 'Enterprise', 'rank' => 4, 'monthly' => 1500000, 'limits' => ['orders' => null, 'products' => null, 'landing_pages' => null, 'domains' => null, 'team' => null, 'shops' => null, 'research' => null, 'broadcast' => null],
+                'desc' => 'Untuk agensi & brand volume tinggi.',
+                'features' => ['Domain & tim tanpa batas', 'Otomasi Agentic penuh', 'Infrastruktur & dukungan prioritas']],
         ],
     ];
 
@@ -76,6 +107,9 @@ class Plans
 
     public const METHODS = ['va_bca', 'va_bni', 'va_bri', 'va_mandiri', 'qris', 'dana', 'ovo', 'shopeepay'];
 
+    /** Paid through Midtrans Snap (QRIS, VA, e-wallet, card are picked in Midtrans' own window). */
+    public const MIDTRANS_METHOD = 'midtrans';
+
     public static function otherTrack(string $track): string
     {
         return $track === 'social' ? 'marketplace' : 'social';
@@ -100,9 +134,48 @@ class Plans
                     $p['limits'][$k] = $o['limits'][$k] === null ? null : max(0, (int) $o['limits'][$k]);
                 }
             }
+            // Pricing copy (Console → Paket & Fitur): description, feature lines, "Terpopuler".
+            if (isset($o['desc']) && trim((string) $o['desc']) !== '') {
+                $p['desc'] = (string) $o['desc'];
+            }
+            if (isset($o['features']) && is_array($o['features'])) {
+                $p['features'] = array_values(array_filter(array_map(fn ($f) => trim((string) $f), $o['features']), fn ($f) => $f !== ''));
+            }
+            if (array_key_exists('highlight', $o)) {
+                $p['highlight'] = (bool) $o['highlight'];
+            }
+            $p['desc'] ??= '';
+            $p['features'] ??= [];
+            $p['highlight'] = (bool) ($p['highlight'] ?? false);
         }
 
         return $plans;
+    }
+
+    /**
+     * A plan's feature lines for display: {orders}, {shops}, {team}, {landing_pages}, {domains}, {products},
+     * {research}, {broadcast} are filled from its quotas, so the copy can never promise more than the limits.
+     */
+    public static function featureLines(array $plan): array
+    {
+        return array_map(fn (string $line) => preg_replace_callback('/\{(\w+)\}/', function ($m) use ($plan) {
+            if (! array_key_exists($m[1], $plan['limits'] ?? [])) {
+                return $m[0];
+            }
+            $v = $plan['limits'][$m[1]];
+
+            return $v === null ? 'Tanpa batas' : number_format((int) $v, 0, ',', '.');
+        }, $line), $plan['features'] ?? []);
+    }
+
+    /** What the pricing table and the billing page show for a plan (same data, from the database). */
+    public static function publicCard(string $id, array $p, string $track): array
+    {
+        return [
+            'id' => $id, 'name' => $p['name'], 'rank' => $p['rank'], 'monthly' => $p['monthly'],
+            'yearly' => self::price($id, 'yearly', $track), 'limits' => $p['limits'],
+            'desc' => $p['desc'] ?? '', 'features' => self::featureLines($p), 'highlight' => (bool) ($p['highlight'] ?? false),
+        ];
     }
 
     /** Lowest plan per gated feature, with the admin's changes applied over FEATURES. */

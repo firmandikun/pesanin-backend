@@ -436,6 +436,7 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
     Route::post('/billing/free', [BillingController::class, 'chooseFree']);
     Route::put('/billing/track', [BillingController::class, 'track']);
     Route::post('/billing/invoices/{invoice}/cancel', [BillingController::class, 'cancel']);
+    Route::post('/billing/invoices/{invoice}/pay', [BillingController::class, 'pay'])->middleware('throttle:20,1');
     Route::post('/billing/invoices/{invoice}/simulate-pay', [BillingController::class, 'simulatePay']);
     Route::get('/user-settings', [FeatureController::class, 'userSettings']);
     Route::put('/user-settings', [FeatureController::class, 'updateUserSettings']);

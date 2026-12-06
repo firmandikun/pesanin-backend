@@ -36,14 +36,22 @@ class Subscriptions
     /** Payment received: activate the invoice's plan until the end of its period. */
     public static function markPaid(SubscriptionInvoice $invoice, string $via = ''): void
     {
-        DB::transaction(function () use ($invoice) {
-            $invoice->update(['status' => 'paid', 'paid_at' => now()]);
+        $applied = DB::transaction(function () use ($invoice) {
+            // Claimed atomically: the Midtrans notification and the billing page's status check can both arrive.
+            if (! SubscriptionInvoice::whereKey($invoice->id)->where('status', '!=', 'paid')->update(['status' => 'paid', 'paid_at' => now()])) {
+                return false;
+            }
+            $invoice->refresh();
             $invoice->user->forceFill(array_filter(['plan_track' => $invoice->track], fn ($v) => $v !== null) + [
                 'plan' => $invoice->plan, 'plan_billing' => $invoice->billing, 'plan_addon' => (bool) $invoice->addon,
                 'plan_expires_at' => \Carbon\Carbon::parse($invoice->period_end)->endOfDay(), 'plan_auto_renew' => true,
             ])->save();
+
+            return true;
         });
-        \App\Models\ActivityLog::record($invoice->user, 'billing.paid', "Pembayaran {$invoice->number} diterima".($via ? " ({$via})" : ''));
+        if ($applied) {
+            \App\Models\ActivityLog::record($invoice->user, 'billing.paid', "Pembayaran {$invoice->number} diterima".($via ? " ({$via})" : ''));
+        }
     }
 
     private static function payCode(string $method, int $userId): ?string

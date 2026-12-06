@@ -126,6 +126,7 @@ class PublicStoreController extends Controller
                 'payment_method', 'courier', 'courier_service', 'shipping_etd']),
             'bank_accounts' => $order->payment_method === 'bank_transfer' ? array_values($seller->bank_accounts ?? []) : [],
             'payment_url' => $order->payment_status === 'paid' ? null : $order->payment_url,
+            'snap' => \App\Support\Midtrans\Midtrans::popupFor($order), // popup on the checkout page; payment_url is the fallback
             'whatsapp_url' => $codChat ?? ($wa ? WhatsApp::link($wa, $text) : null),
         ];
     }

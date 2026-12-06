@@ -234,14 +234,9 @@ class IntegrationController extends Controller
             $mt = Midtrans::platform();
             abort_unless($invoice && $mt && $mt->validSignature($n), 403);
             if (Midtrans::outcome($n) === 'paid' && $invoice->status === 'unpaid') {
-                DB::transaction(function () use ($invoice) {
-                    $invoice->update(['status' => 'paid', 'paid_at' => now()]);
-                    $invoice->user->forceFill([
-                        'plan' => $invoice->plan, 'plan_billing' => $invoice->billing,
-                        'plan_expires_at' => Carbon::parse($invoice->period_end)->endOfDay(), 'plan_auto_renew' => true,
-                    ])->save();
-                });
-                ActivityLog::record($invoice->user, 'billing.paid', "Pembayaran {$invoice->number} diterima (Midtrans)");
+                // Same activation as everywhere else (track, add-on, period), applied once even if the billing page's
+                // status check gets there first.
+                \App\Support\Subscriptions::markPaid($invoice, 'Midtrans');
             } elseif (Midtrans::outcome($n) === 'failed' && $invoice->status === 'unpaid') {
                 $invoice->update(['status' => 'cancelled']);
             }

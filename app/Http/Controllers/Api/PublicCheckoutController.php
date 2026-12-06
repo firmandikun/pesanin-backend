@@ -167,6 +167,7 @@ class PublicCheckoutController extends Controller
         return [
             'code' => $order->code, 'total' => $order->total, 'payment_status' => $order->payment_status,
             'status' => $order->status, 'payment_url' => $order->payment_status === 'paid' ? null : $order->payment_url,
+            'snap' => Midtrans::popupFor($order),
             // Digital product: open it right away from the payment page once paid.
             'access_url' => $order->payment_status === 'paid' && $order->product?->type === 'digital' ? \App\Support\OrderAutomation::accessUrl($order) : null,
         ];
@@ -226,6 +227,7 @@ class PublicCheckoutController extends Controller
             'redirect_url' => $settings['redirect_url'] ?? null,
             'whatsapp_url' => $codChat ?? ($waTarget && $redirectTpl ? WhatsApp::link($waTarget, WhatsApp::fill($redirectTpl, $order)) : null),
             'payment_url' => $order->payment_status === 'paid' ? null : $order->payment_url,
+            'snap' => Midtrans::popupFor($order), // pay in a popup on the checkout page; payment_url stays the fallback
         ];
     }
 

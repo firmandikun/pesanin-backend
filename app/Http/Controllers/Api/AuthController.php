@@ -31,6 +31,10 @@ class AuthController extends Controller
         $data['store_slug'] = $this->uniqueStoreSlug($data['store_name']);
         // The track the visitor came for (pricing tab / ad landing page); Marketplace by default.
         $track = $data['track'] ?? 'marketplace';
+        // A track still "Segera hadir" can't be signed up for yet: start on Marketplace.
+        if (in_array($track, \App\Support\Plans::COMING_SOON, true)) {
+            $track = 'marketplace';
+        }
         unset($data['track']);
 
         $user = User::create($data);
@@ -94,7 +98,8 @@ class AuthController extends Controller
             $name = Str::limit($claims['name'] ?? Str::before($email, '@'), 100, '');
             $store = 'Toko '.Str::limit($claims['given_name'] ?? $name, 90, '');
             $user = User::create(['name' => $name, 'store_name' => $store, 'store_slug' => $this->uniqueStoreSlug($store), 'email' => $email, 'password' => Str::random(40)]);
-            $user->forceFill(['plan_track' => in_array($request->input('track'), ['marketplace', 'social'], true) ? $request->input('track') : 'marketplace'])->save();
+            $want = $request->input('track');
+            $user->forceFill(['plan_track' => in_array($want, ['marketplace', 'social'], true) && ! in_array($want, \App\Support\Plans::COMING_SOON, true) ? $want : 'marketplace'])->save();
             \App\Support\Plans::startTrial($user);
             DefaultTemplates::seed($user);
             ActivityLog::record($user, 'register', 'Akun dibuat lewat Google');
