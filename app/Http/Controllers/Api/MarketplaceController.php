@@ -181,6 +181,45 @@ class MarketplaceController extends Controller
         return $page;
     }
 
+    /**
+     * Retur in a period (by request date, WIB): how many requests and units, what was refunded to buyers, what the returns
+     * cost the seller (Shopee's settlement of returned orders: negative = return shipping etc. charged to the seller),
+     * and the products returned most. Cancelled requests are counted apart, not in the totals.
+     */
+    public function returnsSummary(Request $request)
+    {
+        $data = $request->validate(['shop_id' => 'nullable|integer', 'from' => 'nullable|date', 'to' => 'nullable|date']);
+        [$from, $to] = \App\Support\Dates::range($data['from'] ?? now(\App\Support\Dates::TZ)->startOfMonth()->toDateString(), $data['to'] ?? null);
+        $rows = \App\Models\ShopeeReturn::where('user_id', $request->user()->id)
+            ->when($data['shop_id'] ?? null, fn ($b, $id) => $b->where('marketplace_shop_id', $id))
+            ->whereRaw('COALESCE(requested_at, created_at) BETWEEN ? AND ?', [$from, $to])
+            ->get(['id', 'marketplace_shop_id', 'order_sn', 'status', 'refund_amount', 'items']);
+        [$cancelled, $live] = $rows->partition(fn ($r) => $r->status === 'CANCELLED');
+
+        // What the returned orders cost: Shopee settles them at a negative amount (return shipping, fees) when the seller pays.
+        $orders = \App\Models\Order::where('user_id', $request->user()->id)->where('channel', 'shopee')
+            ->whereIn('external_order_sn', $live->pluck('order_sn')->filter()->unique()->values()->all() ?: [''])
+            ->get(['marketplace_shop_id', 'external_order_sn', 'escrow_amount', 'escrow_final']);
+        $cost = (int) $orders->sum(fn ($o) => $o->escrow_amount !== null && $o->escrow_amount < 0 ? -$o->escrow_amount : 0);
+        $pending = $orders->filter(fn ($o) => ! $o->escrow_final)->count();
+
+        $products = $live->flatMap(fn ($r) => collect($r->items ?? [])->map(fn ($i) => $i + ['return_id' => $r->id]))
+            ->groupBy(fn ($i) => trim(($i['name'] ?? '').' · '.($i['variant'] ?? ''), ' ·'))
+            ->map(fn ($g, $k) => ['name' => $g->first()['name'] ?? $k, 'variant' => $g->first()['variant'] ?? null, 'sku' => $g->first()['sku'] ?? null,
+                'image' => $g->first()['image'] ?? null, 'qty' => (int) $g->sum('qty'), 'requests' => $g->pluck('return_id')->unique()->count()])
+            ->sortByDesc('qty')->values();
+
+        return [
+            'from' => \App\Support\Dates::day($from), 'to' => \App\Support\Dates::day($to),
+            'requests' => $live->count(), 'cancelled' => $cancelled->count(),
+            'units' => (int) $products->sum('qty'), 'products' => $products->count(),
+            'refund_total' => (int) $live->sum('refund_amount'),
+            'return_cost' => $cost, 'cost_pending' => $pending,
+            'by_status' => $live->countBy('status'),
+            'top' => $products->take(10)->all(),
+        ];
+    }
+
     /** First full sync (products, orders, ads) runs after the response is sent, so the redirect is instant and nothing times out. */
     private static function syncInBackground(MarketplaceShop $shop): void
     {
