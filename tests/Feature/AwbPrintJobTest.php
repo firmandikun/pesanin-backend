@@ -124,4 +124,27 @@ class AwbPrintJobTest extends TestCase
         $busy->forceFill(['created_at' => now()->subDays(4)])->save();
         $this->assertSame(1, AwbPrintJobs::prune());
     }
+
+    public function test_finished_pdf_downloads_through_a_signed_link(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'awb').'.pdf';
+        file_put_contents($file, '%PDF-1.4 test');
+        $job = new AwbPrintJob(['scope' => 'all', 'status' => 'done', 'file' => $file, 'pages' => 1]);
+        $job->user_id = $this->seller->id;
+        $job->save();
+        Sanctum::actingAs($this->seller);
+
+        $link = $this->getJson("/api/labels/shopee/print-jobs/{$job->id}/link")->assertOk()->json();
+        $this->assertSame("resi-shopee-{$job->id}.pdf", $link['filename']);
+
+        $path = parse_url($link['download_url'], PHP_URL_PATH).'?'.parse_url($link['download_url'], PHP_URL_QUERY);
+        $this->get($path)->assertOk()->assertHeader('content-disposition');
+        // Without (or with a tampered) signature: refused.
+        $this->get("/api/awb/print-jobs/{$job->id}/file?dl=1")->assertForbidden();
+
+        // Another seller can't get a link for this job.
+        Sanctum::actingAs(User::factory()->create());
+        $this->getJson("/api/labels/shopee/print-jobs/{$job->id}/link")->assertNotFound();
+        @unlink($file);
+    }
 }

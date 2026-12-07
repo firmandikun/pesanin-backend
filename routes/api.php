@@ -38,6 +38,9 @@ Route::post('/midtrans/notify', [\App\Http\Controllers\Api\IntegrationController
 Route::post('/webhook', [\App\Http\Controllers\Api\IntegrationController::class, 'kiriminajaWebhook'])->middleware('throttle:120,1');
 Route::post('/kiriminaja/webhook', [\App\Http\Controllers\Api\IntegrationController::class, 'kiriminajaWebhook'])->middleware('throttle:120,1');
 
+// Signed link from /labels/shopee/print-jobs/{job}/link: the browser downloads the resi PDF directly.
+Route::get('/awb/print-jobs/{job}/file', [LabelController::class, 'printJobSigned'])->whereNumber('job')->middleware(['signed:relative', 'throttle:60,1'])->name('awb.print-file');
+
 Route::prefix('public')->middleware('throttle:60,1')->group(function () {
     Route::get('/regions', [PublicCheckoutController::class, 'regions']);
     Route::get('/pages/{slug}', [LandingPageController::class, 'publicShow']);
@@ -369,6 +372,7 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
     Route::post('/labels/shopee/print-jobs', [LabelController::class, 'startPrintJob'])->middleware('throttle:10,1');
     Route::get('/labels/shopee/print-jobs/{job}', [LabelController::class, 'printJob'])->whereNumber('job');
     Route::get('/labels/shopee/print-jobs/{job}/file', [LabelController::class, 'printJobFile'])->whereNumber('job');
+    Route::get('/labels/shopee/print-jobs/{job}/link', [LabelController::class, 'printJobLink'])->whereNumber('job');
 
     Route::get('/categories', [ProductController::class, 'categories']);
     Route::post('/uploads', [ProductController::class, 'upload']);

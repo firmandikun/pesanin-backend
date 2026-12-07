@@ -427,4 +427,29 @@ class LabelController extends Controller
 
         return response()->file($job->file, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'inline; filename="resi-shopee-'.$job->id.'.pdf"']);
     }
+
+    /**
+     * A short-lived signed link to the finished PDF, so the browser (or the desktop app) downloads it itself: no
+     * fetch() of a large file into memory, which fails on big batches and slow connections ("Failed to fetch").
+     */
+    public function printJobLink(Request $request, \App\Models\AwbPrintJob $job)
+    {
+        abort_unless($job->user_id === $request->user()->id, 404);
+        abort_unless($job->status === 'done' && $job->file && is_file($job->file), 404, 'File resi sudah tidak tersedia. Cetak ulang.');
+        // Signed over the path only (relative), so http/https or host differences behind the proxy can't break it.
+        $sign = fn (bool $dl) => url(\Illuminate\Support\Facades\URL::temporarySignedRoute('awb.print-file', now()->addMinutes(15), ['job' => $job->id] + ($dl ? ['dl' => 1] : []), absolute: false));
+
+        return ['view_url' => $sign(false), 'download_url' => $sign(true), 'filename' => "resi-shopee-{$job->id}.pdf", 'size' => filesize($job->file)];
+    }
+
+    /** Public, signed (15 minutes): the PDF itself, inline for the viewer or as an attachment for "Unduh PDF". */
+    public function printJobSigned(Request $request, \App\Models\AwbPrintJob $job)
+    {
+        abort_unless($job->status === 'done' && $job->file && is_file($job->file), 404, 'File resi sudah tidak tersedia. Cetak ulang.');
+        $name = "resi-shopee-{$job->id}.pdf";
+
+        return $request->boolean('dl')
+            ? response()->download($job->file, $name, ['Content-Type' => 'application/pdf'])
+            : response()->file($job->file, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'inline; filename="'.$name.'"']);
+    }
 }
