@@ -193,16 +193,32 @@ Artisan::command('broadcast:send', function () {
 \Illuminate\Support\Facades\Schedule::command('broadcast:send')->everyFifteenSeconds()->withoutOverlapping();
 
 // php artisan pesanin:admin email@domain.com  (--revoke to remove)
-Artisan::command('pesanin:admin {email} {--revoke}', function (string $email) {
+// Kalau user belum ada (mis. production yang DB-nya baru), akun admin dibuat; password ditanyakan
+// lewat prompt tersembunyi supaya tidak tersimpan di kode atau riwayat shell.
+Artisan::command('pesanin:admin {email} {--revoke} {--name=Admin Pesanin}', function (string $email) {
     $user = \App\Models\User::where('email', $email)->first();
-    if (! $user) {
+    if (! $user && $this->option('revoke')) {
         $this->error("User {$email} tidak ditemukan.");
 
         return 1;
     }
-    $user->forceFill(['is_admin' => ! $this->option('revoke')])->save();
+    if (! $user) {
+        $password = (string) $this->secret('Password untuk akun admin baru (min. 8 karakter)');
+        if (strlen($password) < 8 || $password !== (string) $this->secret('Ulangi password')) {
+            $this->error('Password kosong, kurang dari 8 karakter, atau tidak sama.');
+
+            return 1;
+        }
+        $slug = \Illuminate\Support\Str::slug(\Illuminate\Support\Str::before($email, '@')).'-admin';
+        $user = \App\Models\User::create([
+            'name' => $this->option('name'), 'store_name' => 'Pesanin Admin', 'store_slug' => $slug,
+            'email' => $email, 'password' => $password,
+        ]);
+        $this->info("Akun {$email} dibuat.");
+    }
+    $user->forceFill(['is_admin' => ! $this->option('revoke'), 'suspended_at' => null])->save();
     $this->info($user->is_admin ? "{$email} sekarang admin Pesanin." : "Akses admin {$email} dicabut.");
-})->purpose('Grant or revoke Pesanin platform admin access');
+})->purpose('Grant or revoke Pesanin platform admin access (creates the account if missing)');
 
 // Shopee ISV application: a ready-to-review seller account for Shopee's reviewers (Pro plan, sample Shopee shop).
 Artisan::command('pesanin:reviewer {email=shopee.review@pesaninn.my.id} {--reset : Set a new password}', function (string $email) {
