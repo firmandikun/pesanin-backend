@@ -214,8 +214,8 @@ class AdminController extends Controller
 
     /* ── Platform: plans, feature gates, registration, notice, contact ─────────── */
 
-    /** Pesanin's public contact; no placeholder WhatsApp number (the site falls back to email until one is set). */
-    public const SITE_DEFAULTS = ['registration_open' => true, 'notice' => null, 'notice_tone' => 'info', 'whatsapp' => null, 'email' => 'halo@pesaninn.my.id', 'instagram' => null, 'tiktok' => null];
+    /** Pesanin's public contact (WhatsApp for "Jadwalkan Demo" / support, email for the footer); the admin console can override both. */
+    public const SITE_DEFAULTS = ['registration_open' => true, 'notice' => null, 'notice_tone' => 'info', 'whatsapp' => '62895637679913', 'email' => 'admin@pesanin.id', 'instagram' => null, 'tiktok' => null];
 
     public function platform()
     {
