@@ -65,11 +65,16 @@ class ShopeeAwb
 
     private function wait(callable $result): void
     {
-        for ($i = 0; $i < 20; $i++) {
+        // Up to ~45 s with growing pauses (this path can run inside a web request): on big sale days (12.12) Shopee builds labels slowly.
+        $deadline = microtime(true) + 45;
+        for ($i = 1; ; $i++) {
             if (! collect($result())->where('status', 'PROCESSING')->count()) {
                 return;
             }
-            usleep(800_000);
+            if (microtime(true) >= $deadline) {
+                throw new ShopeeException('Resi masih diproses Shopee, cetak ulang pesanan ini beberapa menit lagi.');
+            }
+            usleep(min(5_000_000, 800_000 * $i));
         }
     }
 }
