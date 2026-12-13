@@ -238,27 +238,38 @@ class LabelController extends Controller
             'booking_ids' => 'nullable|array|max:50',
             'booking_ids.*' => 'integer',
             'all' => 'nullable|boolean',
+            'before_id' => 'nullable|integer',
+            'before_booking_id' => 'nullable|integer',
         ]);
         $orderIds = $data['order_ids'] ?? [];
         $bookingIds = $data['booking_ids'] ?? [];
+        $all = $request->boolean('all');
         // "Cek semua resi": every arranged order / Pengiriman Kilat reservation of the user whose AWB number
-        // Shopee hasn't issued yet, on all pages. Capped per call; the client calls again while `remaining` > 0.
-        if ($request->boolean('all')) {
-            $orderIds = $request->user()->orders()->where('channel', 'shopee')->whereIn('external_status', ['PROCESSED', 'RETRY_SHIP'])
-                ->whereNull('tracking_number')->whereNotNull('external_order_sn')->orderBy('id')->limit(100)->pluck('id')->all();
-            $bookingIds = \App\Models\ShopeeBooking::where('user_id', $request->user()->id)->where('booking_status', 'PROCESSED')
-                ->whereNull('tracking_number')->orderBy('id')->limit(100)->pluck('id')->all();
+        // Shopee hasn't issued yet, newest first (the ones the seller is printing now), 100 per call. The client
+        // calls again with before_id / before_booking_id = the returned next_* cursors until they are null.
+        $noResi = fn ($q) => $q->whereNull('tracking_number')->orWhere('tracking_number', '');
+        $waitingOrders = $request->user()->orders()->where('channel', 'shopee')->whereIn('external_status', ['PROCESSED', 'RETRY_SHIP'])
+            ->where($noResi)->whereNotNull('external_order_sn');
+        $waitingBookings = \App\Models\ShopeeBooking::where('user_id', $request->user()->id)->where('booking_status', 'PROCESSED')->where($noResi);
+        if ($all) {
+            $orderIds = (clone $waitingOrders)->when($data['before_id'] ?? null, fn ($q, $id) => $q->where('id', '<', $id))
+                ->orderByDesc('id')->limit(100)->pluck('id')->all();
+            $bookingIds = (clone $waitingBookings)->when($data['before_booking_id'] ?? null, fn ($q, $id) => $q->where('id', '<', $id))
+                ->orderByDesc('id')->limit(100)->pluck('id')->all();
         }
         $api = new ShopeeClient;
         $ready = 0;
         $checked = 0;
         // Stay well under the PHP / nginx timeout: what isn't checked now is picked up by the next call.
         $deadline = microtime(true) + 25;
-        foreach ($this->shopeeOrders($request, $orderIds) as $order) {
+        $lastOrder = null;
+        $lastBooking = null;
+        foreach ($this->shopeeOrders($request, $orderIds)->sortByDesc('id') as $order) {
             if (microtime(true) > $deadline) {
                 break;
             }
             $checked++;
+            $lastOrder = $order->id;
             if (! $order->tracking_number && ! $order->marketplaceShop->is_demo) {
                 try {
                     if ($tn = $api->trackingNumber($order->marketplaceShop, $order->external_order_sn)) {
@@ -270,11 +281,12 @@ class LabelController extends Controller
             }
             $ready += $order->tracking_number ? 1 : 0;
         }
-        foreach ($this->shopeeBookings($request, $bookingIds) as $booking) {
+        foreach ($this->shopeeBookings($request, $bookingIds)->sortByDesc('id') as $booking) {
             if (microtime(true) > $deadline) {
                 break;
             }
             $checked++;
+            $lastBooking = $booking->id;
             if (! $booking->tracking_number && ! $booking->marketplaceShop->is_demo) {
                 try {
                     if ($tn = $api->bookingTrackingNumber($booking->marketplaceShop, $booking->booking_sn)) {
@@ -288,8 +300,15 @@ class LabelController extends Controller
         }
 
         $total = count($orderIds) + count($bookingIds);
+        $res = ['ready' => $ready, 'total' => $total, 'checked' => $checked, 'timed_out' => $checked < $total];
+        if ($all) {
+            // Where the next call continues: below the oldest one checked now, while older ones still wait.
+            $res['next_before_id'] = $lastOrder !== null && (clone $waitingOrders)->where('id', '<', $lastOrder)->exists() ? $lastOrder : null;
+            $res['next_before_booking_id'] = $lastBooking !== null && (clone $waitingBookings)->where('id', '<', $lastBooking)->exists() ? $lastBooking : null;
+            $res['waiting'] = (clone $waitingOrders)->count() + (clone $waitingBookings)->count();
+        }
 
-        return ['ready' => $ready, 'total' => $total, 'checked' => $checked, 'timed_out' => $checked < $total];
+        return $res;
     }
 
     /** Shopee AWB PDF for orders of one shop. */
