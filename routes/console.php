@@ -557,6 +557,45 @@ Artisan::command('shopee:ship-reconcile', function () {
     }
 })->purpose('Match Pesanin ready-to-ship Shopee orders with Shopee package list');
 \Illuminate\Support\Facades\Schedule::command('shopee:ship-reconcile')->everyFifteenMinutes()->withoutOverlapping();
+// Tracking numbers Shopee issues minutes after an order is arranged (mass arranges included) are fetched here for
+// orders still waiting, so "Telah diproses" orders become printable without pressing "Cek semua resi".
+Artisan::command('shopee:fill-tracking {--days=7 : Only orders created within this many days} {--limit=2000}', function () {
+    $empty = fn ($q) => $q->whereNull('tracking_number')->orWhere('tracking_number', '');
+    $orders = \App\Models\Order::where('channel', 'shopee')
+        ->whereIn('external_status', ['PROCESSED', 'RETRY_SHIP'])
+        ->whereNotNull('external_order_sn')
+        ->where($empty)
+        ->where('created_at', '>=', now()->subDays((int) $this->option('days')))
+        ->orderBy('id')->limit((int) $this->option('limit'))
+        ->get(['id', 'marketplace_shop_id', 'external_order_sn']);
+    if ($orders->isEmpty()) {
+        return;
+    }
+    $api = new \App\Support\Shopee\ShopeeClient;
+    $shops = \App\Models\MarketplaceShop::whereIn('id', $orders->pluck('marketplace_shop_id')->unique())
+        ->where('status', 'active')->where('is_demo', false)->get()->keyBy('id');
+    $filled = 0;
+    $failed = 0;
+    foreach ($orders->filter(fn ($o) => $shops->has($o->marketplace_shop_id))->chunk(60) as $chunk) {
+        $specs = $chunk->map(fn ($o) => [
+            'key' => $o->id, 'shop' => $shops[$o->marketplace_shop_id], 'method' => 'GET',
+            'path' => '/api/v2/logistics/get_tracking_number', 'data' => ['order_sn' => $o->external_order_sn],
+        ])->values()->all();
+        foreach ($api->poolRequests($specs, false, 6) as $id => $res) {
+            $tn = $res['ok'] ? (string) ($res['data']['response']['tracking_number'] ?? '') : '';
+            if ($tn === '') {
+                $failed += $res['ok'] ? 0 : 1;
+
+                continue;
+            }
+            $filled += \App\Models\Order::whereKey($id)->where($empty)->update(['tracking_number' => $tn]);
+        }
+    }
+    if ($filled || $failed) {
+        $this->info("{$filled} resi Shopee terisi, {$failed} gagal dibaca.");
+    }
+})->purpose('Fetch Shopee tracking numbers for arranged orders that still have none');
+\Illuminate\Support\Facades\Schedule::command('shopee:fill-tracking')->everyTwoMinutes()->withoutOverlapping(10);
 // Raw Shopee push log: applied/failed events older than MARKETPLACE_EVENTS_KEEP_DAYS (default 30) are deleted. Orders are untouched.
 \Illuminate\Support\Facades\Schedule::command('model:prune', ['--model' => [\App\Models\MarketplaceEvent::class]])->dailyAt('03:40')->withoutOverlapping();
 
