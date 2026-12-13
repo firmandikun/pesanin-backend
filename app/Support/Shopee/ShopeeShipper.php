@@ -14,6 +14,48 @@ class ShopeeShipper
 {
     public function __construct(private ShopeeClient $api = new ShopeeClient) {}
 
+    public const ADVANCE = 'pesanan Advance Fulfilment dikirim oleh Shopee, tidak perlu atur pengiriman';
+
+    /**
+     * Advance Fulfilment / Shopee-fulfilled orders cannot be arranged by the seller: every ship_order for them fails
+     * and lowers the app's ship_order success rate (Shopee Open Platform requires > 90%). Orders already marked are
+     * skipped; the others (the Go sync does not set the mark) are checked with one get_order_detail per 50 orders
+     * of a shop and marked when Shopee says fulfilled_by_shopee. A failed check lets the order through as before.
+     *
+     * @param  iterable<Order>  $orders
+     * @return array<int, bool> by order id: true = Shopee ships it, do not arrange
+     */
+    private function shopeeFulfilled(iterable $orders): array
+    {
+        $out = [];
+        $check = [];
+        foreach ($orders as $o) {
+            $out[$o->id] = (bool) $o->shopee_auto_ship;
+            if (! $o->shopee_auto_ship && $o->external_order_sn && ! $o->marketplaceShop?->is_demo) {
+                $check[$o->marketplace_shop_id][] = $o;
+            }
+        }
+        foreach ($check as $group) {
+            $shop = $group[0]->marketplaceShop;
+            foreach (array_chunk($group, 50) as $chunk) {
+                try {
+                    $flags = collect($this->api->orderDetail($shop, array_map(fn ($o) => $o->external_order_sn, $chunk)))
+                        ->mapWithKeys(fn ($d) => [$d['order_sn'] ?? '' => $d['fulfillment_flag'] ?? '']);
+                } catch (\Throwable) {
+                    continue;
+                }
+                foreach ($chunk as $o) {
+                    if (($flags[$o->external_order_sn] ?? '') === 'fulfilled_by_shopee') {
+                        $o->update(['shopee_auto_ship' => true]);
+                        $out[$o->id] = true;
+                    }
+                }
+            }
+        }
+
+        return $out;
+    }
+
     /**
      * @param  array  $opts  method ('auto'|'pickup'|'dropoff'|'non_integrated'), and optional
      *                       pickup_time_id, branch_id, slug, sender_real_name, tracking_number.
@@ -21,6 +63,9 @@ class ShopeeShipper
      */
     public function arrange(Order $order, array $opts = []): array
     {
+        if ($this->shopeeFulfilled([$order])[$order->id] ?? false) {
+            return ['ok' => false, 'error' => self::ADVANCE];
+        }
         if ($order->external_status === 'PENDING') {
             return ['ok' => false, 'error' => 'pesanan masih Tertunda (sedang ditinjau Shopee), atur pengiriman setelah Shopee melepasnya'];
         }
@@ -90,7 +135,13 @@ class ShopeeShipper
         $results = [];
         $single = [];
         $byShop = [];
+        $fulfilled = $this->shopeeFulfilled(array_column($items, 0));
         foreach ($items as [$order, $opts]) {
+            if ($fulfilled[$order->id] ?? false) {
+                $results[$order->id] = ['ok' => false, 'error' => self::ADVANCE];
+
+                continue;
+            }
             $simple = $order->external_status === 'READY_TO_SHIP' && ! $order->marketplaceShop->is_demo
                 && ($opts['method'] ?? 'auto') !== 'non_integrated' && empty($opts['tracking_number']);
             if ($simple) {
