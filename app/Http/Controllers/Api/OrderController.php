@@ -16,6 +16,30 @@ class OrderController extends Controller
 {
     private const SORTABLE = ['created_at', 'total', 'customer_name', 'city', 'status', 'payment_status'];
 
+    /** Extra sorts for the Pesanan Shopee list (first item of the order): SKU, product name, quantity, courier. */
+    private const SORT_EXPR = ['sku' => '$[0].sku', 'product' => '$[0].name'];
+
+    private static function applySort($q, string $sort, string $dir): void
+    {
+        if (isset(self::SORT_EXPR[$sort])) {
+            $path = self::SORT_EXPR[$sort];
+            $expr = $q->getConnection()->getDriverName() === 'mysql'
+                ? "LOWER(JSON_UNQUOTE(JSON_EXTRACT(items, '{$path}')))"
+                : "LOWER(json_extract(items, '{$path}'))";
+            // Orders without that value go last whichever direction.
+            $q->orderByRaw("({$expr} IS NULL OR {$expr} = '') asc")->orderByRaw("{$expr} {$dir}");
+        } elseif ($sort === 'courier') {
+            $q->orderByRaw("COALESCE(NULLIF(courier_service, ''), courier) {$dir}");
+        } elseif ($sort === 'quantity') {
+            $q->orderBy('quantity', $dir);
+        } else {
+            $q->orderBy(in_array($sort, self::SORTABLE, true) ? $sort : 'created_at', $dir);
+
+            return;
+        }
+        $q->orderBy('created_at', 'desc')->orderBy('id', 'desc');
+    }
+
     private const STATUSES = ['pending', 'processing', 'completed', 'cancelled', 'refunded'];
 
     public function index(Request $request)
@@ -36,7 +60,7 @@ class OrderController extends Controller
         $stats['paid_ratio'] = $stats['total_orders'] ? round($stats['total_paid'] / $stats['total_orders'] * 100, 1) : 0;
 
         $orders = $query->with(['product:id,name,type', 'marketplaceShop:id,shop_name,is_demo', 'csStaff:id,name,phone'])
-            ->orderBy(in_array($request->query('sort'), self::SORTABLE, true) ? $request->query('sort') : 'created_at', $request->query('dir') === 'asc' ? 'asc' : 'desc')
+            ->tap(fn ($q) => self::applySort($q, (string) $request->query('sort'), $request->query('dir') === 'asc' ? 'asc' : 'desc'))
             ->paginate(min(1000, max(1, $request->integer('per_page', 10))));
         // Orders over the monthly plan quota: buyer details stay locked until the seller upgrades.
         // COD risk before masking (it reads the phone; only the score is added).
