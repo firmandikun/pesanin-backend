@@ -19,6 +19,23 @@ class OrderController extends Controller
     /** Extra sorts for the Pesanan Shopee list (first item of the order): SKU, product name, quantity, courier. */
     private const SORT_EXPR = ['sku' => '$[0].sku', 'product' => '$[0].name'];
 
+    /** Pengiriman Kilat follow the same sort as the orders (no quantity column: newest first). */
+    private static function sortBookings($q, string $sort, string $dir): void
+    {
+        if (isset(self::SORT_EXPR[$sort])) {
+            $path = self::SORT_EXPR[$sort];
+            $expr = $q->getConnection()->getDriverName() === 'mysql'
+                ? "LOWER(JSON_UNQUOTE(JSON_EXTRACT(items, '{$path}')))"
+                : "LOWER(json_extract(items, '{$path}'))";
+            $q->orderByRaw("({$expr} IS NULL OR {$expr} = '') asc")->orderByRaw("{$expr} {$dir}");
+        } elseif ($sort === 'courier') {
+            $q->orderBy('shipping_carrier', $dir);
+        } elseif ($sort === 'created_at' || $sort === '') {
+            $q->orderBy('booked_at', $dir);
+        }
+        $q->orderByDesc('booked_at')->orderByDesc('id');
+    }
+
     private static function applySort($q, string $sort, string $dir): void
     {
         if (isset(self::SORT_EXPR[$sort])) {
@@ -131,7 +148,7 @@ class OrderController extends Controller
             });
         $total = (clone $q)->count();
 
-        return ['total' => $total, 'data' => $request->integer('page', 1) > 1 ? [] : $q->with('marketplaceShop:id,shop_name')->latest('booked_at')->limit(200)->get()];
+        return ['total' => $total, 'data' => $request->integer('page', 1) > 1 ? [] : $q->with('marketplaceShop:id,shop_name')->tap(fn ($b) => self::sortBookings($b, (string) $request->query('sort'), $request->query('dir') === 'asc' ? 'asc' : 'desc'))->limit(200)->get()];
     }
 
     public function show(Request $request, Order $order)
