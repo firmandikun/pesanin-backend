@@ -31,7 +31,8 @@ class PushQueueHealth
         $pending = fn () => MarketplaceEvent::where('platform', 'shopee')->whereNull('processed_at')->whereNull('error')
             ->where('created_at', '>=', now()->subDay());
         $oldest = $pending()->min('created_at');
-        $last = MarketplaceEvent::where('platform', 'shopee')->max('processed_at');
+        // Walks the processed_at index from the newest row instead of MAX() over the whole table (12s at 600k rows).
+        $last = MarketplaceEvent::where('platform', 'shopee')->whereNotNull('processed_at')->orderByDesc('processed_at')->value('processed_at');
         $oldestAt = $oldest ? Carbon::parse($oldest) : null;
 
         return [
