@@ -134,4 +134,58 @@ class ShopeeVideoTest extends TestCase
         Http::assertSent(fn (HttpRequest $r) => str_contains($r->url(), 'init_video_upload') && $r['business'] === 3 && $r['scene'] === 1 && ! str_contains($r->url(), 'user_id'));
         Storage::disk('local')->delete('shopee-videos/t/1.mp4');
     }
+
+    public function test_feed_image_is_rendered_from_the_product_photo(): void
+    {
+        if (! (new ExecutableFinder)->find('ffmpeg')) {
+            $this->markTestSkipped('ffmpeg tidak terpasang');
+        }
+        $img = sys_get_temp_dir().'/feed_src_'.uniqid().'.jpg';
+        $gd = imagecreatetruecolor(600, 800);
+        imagefill($gd, 0, 0, imagecolorallocate($gd, 220, 80, 100));
+        imagejpeg($gd, $img);
+        $l = $this->listing();
+        $l->update(['image' => $img]);
+        Sanctum::actingAs($this->user);
+
+        foreach (['promo', 'clean', 'bold', 'split'] as $tpl) {
+            $res = $this->postJson('/api/shopee-video/feed', ['listing_id' => $l->id, 'template' => $tpl, 'size' => '3:4', 'original_price' => 149000,
+                'badge' => 'Gratis Ongkir', 'bullets' => ['Adem', "Isi 'dua' : 100%"]]);
+            $res->assertOk()->assertJsonPath('filename', "feed-9001-{$tpl}-3x4.jpg");
+            $jpg = base64_decode(substr($res->json('image'), strlen('data:image/jpeg;base64,')));
+            [$w, $h] = getimagesizefromstring($jpg);
+            $this->assertSame([1080, 1440], [$w, $h], $tpl);
+        }
+        // Someone else's product is not reachable.
+        $other = User::factory()->create();
+        Sanctum::actingAs($other);
+        $this->postJson('/api/shopee-video/feed', ['listing_id' => $l->id, 'template' => 'promo', 'size' => '1:1'])->assertNotFound();
+        @unlink($img);
+    }
+
+    public function test_ai_copy_uses_claude_and_respects_the_daily_quota(): void
+    {
+        config(['services.anthropic.key' => 'sk-test', 'services.anthropic.base_url' => 'https://ai.test', 'services.anthropic.daily_limit' => 2]);
+        Http::fake(['ai.test/v1/messages' => Http::response(['content' => [['type' => 'text', 'text' => 'Berikut: {"title":"Kaos Oversize","hook":"Gerah pakai kaos tebal?","bullets":["Katun combed adem","Jahitan rapi","Ukuran M-XXL"],"cta":"Klik keranjang kuning!","caption":"Kaos adem buat harian #kaos #ootd","badge":"promo"}']]])]);
+        $l = $this->listing();
+        Sanctum::actingAs($this->user);
+
+        $this->getJson('/api/shopee-video/status')->assertJsonPath('ai', true);
+        $this->postJson('/api/shopee-video/ai-copy', ['listing_id' => $l->id])->assertOk()
+            ->assertJsonPath('hook', 'Gerah pakai kaos tebal?')->assertJsonPath('bullets.2', 'Ukuran M-XXL')
+            ->assertJsonPath('badge', 'PROMO')->assertJsonPath('remaining', 1);
+        Http::assertSent(fn (HttpRequest $r) => $r->hasHeader('x-api-key', 'sk-test') && str_contains($r['messages'][0]['content'], 'Kaos Oversize Cotton Combed'));
+
+        $v = ShopeeVideo::create(['user_id' => $this->user->id, 'marketplace_shop_id' => $this->shop->id, 'item_id' => 9001, 'title' => 'x', 'template' => 'showcase', 'status' => 'ready', 'spec' => []]);
+        $this->postJson('/api/shopee-video/ai-copy', ['video_id' => $v->id])->assertOk()->assertJsonPath('remaining', 0);
+        $this->postJson('/api/shopee-video/ai-copy', ['listing_id' => $l->id])->assertStatus(429);
+    }
+
+    public function test_ai_copy_is_off_without_a_key(): void
+    {
+        config(['services.anthropic.key' => '']);
+        Sanctum::actingAs($this->user);
+        $this->getJson('/api/shopee-video/status')->assertJsonPath('ai', false);
+        $this->postJson('/api/shopee-video/ai-copy', ['listing_id' => $this->listing()->id])->assertStatus(422);
+    }
 }

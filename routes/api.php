@@ -323,6 +323,8 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
         Route::post('/videos/{video}/render', 'rerender')->middleware('throttle:30,1');
         Route::post('/videos/{video}/publish', 'publish')->middleware('throttle:30,1');
         Route::delete('/videos/{video}', 'destroy');
+        Route::post('/feed', 'feed')->middleware('throttle:60,1');
+        Route::post('/ai-copy', 'aiCopy')->middleware('throttle:20,1');
     });
     // Promosi toko Shopee (diskon, voucher, paket diskon, kombo hemat, flash sale, produk unggulan)
     Route::controller(\App\Http\Controllers\Api\ShopeePromotionController::class)->prefix('marketplace/promotions')->group(function () {

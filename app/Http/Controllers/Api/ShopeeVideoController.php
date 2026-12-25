@@ -9,10 +9,14 @@ use App\Models\MarketplaceListing;
 use App\Models\MarketplaceShop;
 use App\Models\ShopeeVideo;
 use App\Models\ShopeeVideoAccount;
+use App\Support\Ai\ClaudeCopywriter;
 use App\Support\Shopee\ShopeeException;
 use App\Support\Shopee\ShopeeVideoClient;
+use App\Support\Video\FeedRenderer;
 use App\Support\Video\VideoRenderer;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
@@ -35,6 +39,7 @@ class ShopeeVideoController extends Controller
 
         return [
             'configured' => ShopeeVideoClient::configured(),
+            'ai' => ClaudeCopywriter::configured(),
             'environment' => config('services.shopee_video.live') ? 'live' : 'sandbox',
             'accounts' => $accounts,
             'templates' => [
@@ -83,6 +88,97 @@ class ShopeeVideoController extends Controller
 
             return redirect($done.'?error='.urlencode($e instanceof ShopeeException ? $e->getMessage() : 'Gagal menghubungkan Shopee Video. Ulangi dari Pesanin.'));
         }
+    }
+
+    /** Foto Feed: one JPEG sales image from a product photo (ffmpeg, about a second, so it runs in the request). */
+    public function feed(Request $request)
+    {
+        $data = $request->validate([
+            'listing_id' => 'required|integer',
+            'template' => ['required', Rule::in(FeedRenderer::TEMPLATES)],
+            'size' => ['required', Rule::in(array_keys(FeedRenderer::SIZES))],
+            'image' => 'nullable|url|max:500',
+            'title' => 'nullable|string|max:80',
+            'headline' => 'nullable|string|max:60',
+            'price' => 'nullable|integer|min:0',
+            'original_price' => 'nullable|integer|min:0',
+            'badge' => 'nullable|string|max:20',
+            'bullets' => 'nullable|array|max:4',
+            'bullets.*' => 'nullable|string|max:40',
+            'color' => ['nullable', 'regex:/^#?[0-9a-fA-F]{6}$/'],
+        ]);
+        $l = MarketplaceListing::where('user_id', $request->user()->id)->with('shop:id,shop_name')->findOrFail($data['listing_id']);
+        // Only the product's own photo (or another photo of the same product URL from Shopee's CDN).
+        $image = $l->image;
+        if (! empty($data['image']) && preg_match('#^https://[a-z0-9.-]*(susercontent\.com|shopee\.[a-z.]+|shopeemobile\.com)/#i', $data['image'])) {
+            $image = $data['image'];
+        }
+        try {
+            $jpg = (new FeedRenderer)->render($data['template'], $data['size'], [
+                'image' => $image,
+                'title' => ($data['title'] ?? '') ?: $l->name,
+                'headline' => $data['headline'] ?? null,
+                'price' => $data['price'] ?? $l->price,
+                'original_price' => $data['original_price'] ?? null,
+                'badge' => $data['badge'] ?? null,
+                'bullets' => $data['bullets'] ?? [],
+                'shop_name' => $l->shop?->shop_name,
+                'color' => $data['color'] ?? null,
+            ]);
+        } catch (\RuntimeException $e) {
+            abort(422, $e->getMessage());
+        }
+
+        // JSON with a data URL: the app authenticates with a bearer token, so <img>/<a download> can't fetch a binary route.
+        return [
+            'image' => 'data:image/jpeg;base64,'.base64_encode($jpg),
+            'filename' => 'feed-'.$l->item_id.'-'.$data['template'].'-'.str_replace(':', 'x', $data['size']).'.jpg',
+        ];
+    }
+
+    /** Teks AI: Claude writes title, hook, bullets, CTA and caption from the product data. Daily quota per user. */
+    public function aiCopy(Request $request)
+    {
+        abort_unless(ClaudeCopywriter::configured(), 422, 'Fitur teks AI belum diaktifkan di server.');
+        $data = $request->validate([
+            'listing_id' => 'required_without:video_id|integer',
+            'video_id' => 'required_without:listing_id|integer',
+            'tone' => ['nullable', Rule::in(['santai', 'formal', 'heboh'])],
+            'original_price' => 'nullable|integer|min:0',
+        ]);
+        $uid = $request->user()->id;
+        $q = MarketplaceListing::where('user_id', $uid)->with('shop:id,shop_name');
+        if (isset($data['listing_id'])) {
+            $l = $q->findOrFail($data['listing_id']);
+        } else {
+            $v = ShopeeVideo::where('user_id', $uid)->findOrFail($data['video_id']);
+            $l = $q->where('marketplace_shop_id', $v->marketplace_shop_id)->where('item_id', $v->item_id)->first();
+            abort_unless($l, 404, 'Produk untuk video ini tidak ditemukan.');
+        }
+
+        $limit = (int) config('services.anthropic.daily_limit', 50);
+        $key = 'ai-copy:'.$uid.':'.now()->toDateString();
+        Cache::add($key, 0, now()->endOfDay());
+        $used = (int) Cache::increment($key);
+        if ($used > $limit) {
+            Cache::decrement($key);
+            abort(429, "Kuota teks AI hari ini sudah habis ({$limit}x). Coba lagi besok.");
+        }
+
+        try {
+            $copy = (new ClaudeCopywriter)->forProduct([
+                'name' => $l->name,
+                'price' => $l->price,
+                'original_price' => $data['original_price'] ?? null,
+                'description' => $l->description ?? null,
+                'shop_name' => $l->shop?->shop_name,
+            ], $data['tone'] ?? 'santai');
+        } catch (\RuntimeException $e) {
+            Cache::decrement($key); // failed calls don't count
+            abort(422, $e->getMessage());
+        }
+
+        return $copy + ['remaining' => max(0, $limit - $used)];
     }
 
     public function disconnect(Request $request, ShopeeVideoAccount $account)
@@ -172,7 +268,7 @@ class ShopeeVideoController extends Controller
         ]);
         abort_unless(in_array($video->status, ['ready', 'failed'], true) && $video->file_path && Storage::disk('local')->exists($video->file_path), 422, 'Video belum siap diposting.');
         $account = ShopeeVideoAccount::where('user_id', $request->user()->id)->findOrFail($data['account_id']);
-        $at = isset($data['scheduled_at']) ? \Illuminate\Support\Carbon::parse($data['scheduled_at']) : null;
+        $at = isset($data['scheduled_at']) ? Carbon::parse($data['scheduled_at']) : null;
         // Shopee: scheduled time must be 15 minutes to 30 days ahead.
         abort_if($at && ($at->lt(now()->addMinutes(15)) || $at->gt(now()->addDays(30))), 422, 'Jadwal harus minimal 15 menit dan maksimal 30 hari dari sekarang.');
         $items = array_values(array_unique(array_map('intval', $data['item_ids'] ?? $video->linked_item_ids ?? [])));

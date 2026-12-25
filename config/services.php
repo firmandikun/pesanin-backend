@@ -115,6 +115,14 @@ return [
 
     // Shopee Video: a separate app of type "Shopee Video Management" (video.* APIs only open to that type).
     // Sellers authorise it per shop (auth_type=seller); video.* calls are signed with access_token + user_id.
+    // Claude (Anthropic) for AI sales copy in Video Shopee / Foto Feed. Empty key = feature hidden.
+    'anthropic' => [
+        'key' => env('ANTHROPIC_API_KEY', ''),
+        'model' => env('ANTHROPIC_MODEL', 'claude-haiku-5-5'),
+        'base_url' => env('ANTHROPIC_BASE_URL', 'https://api.anthropic.com'),
+        'daily_limit' => (int) env('AI_COPY_DAILY_LIMIT', 50), // per user per day
+    ],
+
     'shopee_video' => [
         'partner_id' => (int) env('SHOPEE_VIDEO_PARTNER_ID', 0),
         'partner_key' => env('SHOPEE_VIDEO_PARTNER_KEY'),
