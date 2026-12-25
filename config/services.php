@@ -113,6 +113,18 @@ return [
     // Days to keep the raw marketplace webhook log (marketplace_events); orders are never affected.
     'marketplace_events_keep_days' => (int) env('MARKETPLACE_EVENTS_KEEP_DAYS', 30),
 
+    // Shopee Video: a separate app of type "Shopee Video Management" (video.* APIs only open to that type).
+    // Sellers authorise it per shop (auth_type=seller); video.* calls are signed with access_token + user_id.
+    'shopee_video' => [
+        'partner_id' => (int) env('SHOPEE_VIDEO_PARTNER_ID', 0),
+        'partner_key' => env('SHOPEE_VIDEO_PARTNER_KEY'),
+        'live' => env('SHOPEE_VIDEO_ENV', 'sandbox') === 'live',
+        'host' => env('SHOPEE_VIDEO_ENV', 'sandbox') === 'live' ? 'https://partner.shopeemobile.com' : 'https://openplatform.sandbox.test-stable.shopee.sg',
+        'auth_host' => env('SHOPEE_VIDEO_ENV', 'sandbox') === 'live' ? 'https://open.shopee.com' : 'https://open.test-stable.shopee.com',
+        'redirect' => env('SHOPEE_VIDEO_REDIRECT_URL') ?: rtrim(env('APP_URL', 'http://localhost:8000'), '/').'/api/shopee-video/callback',
+        'ffmpeg' => env('FFMPEG_BINARY', 'ffmpeg'),
+    ],
+
     'shopee' => [
         // Shopee Open Platform v2. Sandbox keys come from open.shopee.com → App → Test credentials.
         'partner_id' => (int) env('SHOPEE_PARTNER_ID', 0),

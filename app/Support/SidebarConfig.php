@@ -94,6 +94,7 @@ class SidebarConfig
                 ['label' => 'Daftar Toko', 'href' => '/marketplace/shops'],
                 ['label' => 'Semua Produk', 'href' => '/marketplace/products'],
                 ['label' => 'Kotak Koleksi', 'href' => '/marketplace/collect'],
+                ['label' => 'Video Shopee', 'href' => '/marketplace/video'],
                 ['label' => 'Performa Produk', 'href' => '/marketplace/product-performance'],
                 ['label' => 'Cek Margin', 'href' => '/marketplace/margins'],
                 ['label' => 'Simulasi Promo', 'href' => '/marketplace/promo-simulator'],

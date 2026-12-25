@@ -22,6 +22,8 @@ Route::post('/auth/google', [AuthController::class, 'google'])->middleware('thro
 // Public checkout pages
 // Shopee: OAuth return and Live Push (called by Shopee, not by the app).
 Route::get('/shopee/callback', [MarketplaceController::class, 'callback']);
+Route::get('/shopee-video/callback', [\App\Http\Controllers\Api\ShopeeVideoController::class, 'callback']);
+Route::get('/shopee-video/videos/{video}/file', [\App\Http\Controllers\Api\ShopeeVideoController::class, 'file'])->name('shopee-video.file');
 Route::get('/shopee/authorize', [MarketplaceController::class, 'authorizeShared'])->middleware('throttle:30,1');
 Route::get('/tiktok/callback', [\App\Http\Controllers\Api\TikTokShopController::class, 'callback'])->middleware('throttle:30,1');
 Route::get('/whatsapp/webhook', [\App\Http\Controllers\Api\WhatsAppChatController::class, 'verifyApp']);
@@ -311,6 +313,17 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
         Route::delete('/{session}/parcels/{parcel}', 'destroyParcel')->whereNumber(['session', 'parcel']);
     });
     Route::get('/marketplace/listings', [MarketplaceController::class, 'listings']);
+    // Video Shopee: buat video dari foto produk, posting ke Shopee Video (app "pesanin video").
+    Route::controller(\App\Http\Controllers\Api\ShopeeVideoController::class)->prefix('shopee-video')->group(function () {
+        Route::get('/status', 'status');
+        Route::post('/authorize', 'authorizeUrl');
+        Route::delete('/accounts/{account}', 'disconnect');
+        Route::get('/videos', 'index');
+        Route::post('/videos', 'store')->middleware('throttle:20,1');
+        Route::post('/videos/{video}/render', 'rerender')->middleware('throttle:30,1');
+        Route::post('/videos/{video}/publish', 'publish')->middleware('throttle:30,1');
+        Route::delete('/videos/{video}', 'destroy');
+    });
     // Promosi toko Shopee (diskon, voucher, paket diskon, kombo hemat, flash sale, produk unggulan)
     Route::controller(\App\Http\Controllers\Api\ShopeePromotionController::class)->prefix('marketplace/promotions')->group(function () {
         Route::get('/flash/slots', 'timeSlots')->middleware('throttle:30,1');
