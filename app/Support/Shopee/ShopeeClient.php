@@ -999,6 +999,40 @@ class ShopeeClient
 
     // ── Transport ───────────────────────────────────────────────────
 
+    /* ---------- Produk Potensial / Standardized Shop Product (v2.product.*ssp*) ---------- */
+
+    /** Search SSPs by title (≥ 3 chars) or by uploaded image ids; Shopee returns at most 50. */
+    public function searchSsp(MarketplaceShop $shop, ?string $title, array $imageIds = []): array
+    {
+        $body = $imageIds ? ['image_id_list' => array_values($imageIds)] : ['title' => (string) $title];
+
+        return $this->post($shop, '/api/v2/product/search_ssp_list', $body)['response']['ssp_list'] ?? [];
+    }
+
+    /** Details of one SSP or CSSP (cssp_id wins when both are given). */
+    public function sspDetail(MarketplaceShop $shop, ?int $sspId, ?int $csspId = null): array
+    {
+        return $this->get($shop, '/api/v2/product/get_ssp_detail', array_filter(['ssp_id' => $sspId, 'cssp_id' => $csspId]))['response'] ?? [];
+    }
+
+    /** The shop's SSP enrollment recommendations: auto_enroll_items, possible_to_be_enroll_items, auto_enroll_time. */
+    public function sspRecommendation(MarketplaceShop $shop): array
+    {
+        return $this->get($shop, '/api/v2/product/get_ssp_recommendation')['response'] ?? [];
+    }
+
+    /** @param array<int, array{model_id:int, cssp_id:int, ssp_id?:int}> $pairs */
+    public function linkItemToSsp(MarketplaceShop $shop, int $itemId, array $pairs): array
+    {
+        return $this->post($shop, '/api/v2/product/link_item_to_ssp', ['item_id' => $itemId, 'model_cssp_pairs' => array_values($pairs)]);
+    }
+
+    /** @param array<int, array{model_id:int, cssp_id:int, ssp_id?:int}> $pairs */
+    public function unlinkItemFromSsp(MarketplaceShop $shop, int $itemId, array $pairs): array
+    {
+        return $this->post($shop, '/api/v2/product/unlink_item_from_ssp', ['item_id' => $itemId, 'model_cssp_pairs' => array_values($pairs)]);
+    }
+
     private function get(MarketplaceShop $shop, string $path, array $params = []): array
     {
         return $this->request($shop, 'GET', $path, $params);

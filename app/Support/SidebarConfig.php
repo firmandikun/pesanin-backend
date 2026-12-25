@@ -95,6 +95,7 @@ class SidebarConfig
                 ['label' => 'Semua Produk', 'href' => '/marketplace/products'],
                 ['label' => 'Kotak Koleksi', 'href' => '/marketplace/collect'],
                 ['label' => 'Performa Produk', 'href' => '/marketplace/product-performance'],
+                ['label' => 'Produk Potensial', 'href' => '/marketplace/potential'],
                 ['label' => 'Cek Margin', 'href' => '/marketplace/margins'],
                 ['label' => 'Simulasi Promo', 'href' => '/marketplace/promo-simulator'],
                 ['label' => 'Saran Paket', 'href' => '/marketplace/bundle-suggestions'],

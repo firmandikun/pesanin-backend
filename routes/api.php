@@ -289,6 +289,13 @@ Route::middleware(['auth:sanctum', 'member', 'subscribed'])->group(function () {
     Route::get('/marketplace/ads/create/options', [\App\Http\Controllers\Api\ShopeeAdsCreateController::class, 'options']);
     Route::get('/marketplace/ads/create/suggest', [\App\Http\Controllers\Api\ShopeeAdsCreateController::class, 'suggest']);
     Route::post('/marketplace/ads/create', [\App\Http\Controllers\Api\ShopeeAdsCreateController::class, 'store'])->middleware('throttle:20,1');
+    Route::controller(\App\Http\Controllers\Api\ShopeeSspController::class)->prefix('marketplace/ssp')->group(function () {
+        Route::get('/recommendation', 'recommendation')->middleware('throttle:30,1');
+        Route::get('/search', 'search')->middleware('throttle:30,1');
+        Route::get('/detail', 'detail')->middleware('throttle:60,1');
+        Route::post('/link', 'link')->middleware('throttle:30,1');
+        Route::post('/unlink', 'unlink')->middleware('throttle:30,1');
+    });
     Route::get('/marketplace/health', [\App\Http\Controllers\Api\ShopeeHealthController::class, 'index'])->middleware('throttle:30,1');
     Route::get('/marketplace/reviews', [\App\Http\Controllers\Api\ShopeeReviewController::class, 'index']);
     Route::get('/marketplace/reviews/products', [\App\Http\Controllers\Api\ShopeeReviewController::class, 'products']);
