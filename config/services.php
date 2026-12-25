@@ -120,7 +120,7 @@ return [
         'partner_key' => env('SHOPEE_VIDEO_PARTNER_KEY'),
         'live' => env('SHOPEE_VIDEO_ENV', 'sandbox') === 'live',
         'host' => env('SHOPEE_VIDEO_ENV', 'sandbox') === 'live' ? 'https://partner.shopeemobile.com' : 'https://openplatform.sandbox.test-stable.shopee.sg',
-        'auth_host' => env('SHOPEE_VIDEO_ENV', 'sandbox') === 'live' ? 'https://open.shopee.com' : 'https://open.test-stable.shopee.com',
+        'auth_host' => env('SHOPEE_VIDEO_ENV', 'sandbox') === 'live' ? 'https://open.shopee.com' : 'https://open.sandbox.test-stable.shopee.com',
         'redirect' => env('SHOPEE_VIDEO_REDIRECT_URL') ?: rtrim(env('APP_URL', 'http://localhost:8000'), '/').'/api/shopee-video/callback',
         'ffmpeg' => env('FFMPEG_BINARY', 'ffmpeg'),
     ],

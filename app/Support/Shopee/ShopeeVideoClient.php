@@ -48,14 +48,15 @@ class ShopeeVideoClient
     }
 
     /** @return array{shop_id_list?: int[], user_id_list?: int[], access_token: string, refresh_token: string, expire_in: int} */
-    public function getToken(string $code): array
+    public function getToken(string $code, ?int $shopId = null): array
     {
-        return $this->partnerPost('/api/v2/public/get_access_token', ['code' => $code, 'partner_id' => $this->partnerId]);
+        // Verified on sandbox: /public/get_access_token returns error_not_found; auth/token/get works.
+        return $this->partnerPost('/api/v2/auth/token/get', array_filter(['code' => $code, 'partner_id' => $this->partnerId, 'shop_id' => $shopId]));
     }
 
     public function refreshToken(string $refreshToken, int $userId): array
     {
-        return $this->partnerPost('/api/v2/public/refresh_access_token', ['refresh_token' => $refreshToken, 'user_id' => $userId, 'partner_id' => $this->partnerId]);
+        return $this->partnerPost('/api/v2/auth/access_token/get', ['refresh_token' => $refreshToken, 'user_id' => $userId, 'partner_id' => $this->partnerId]);
     }
 
     /** Refresh shortly before the 4-hour access token runs out (one refresh at a time per account). */

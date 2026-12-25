@@ -62,7 +62,7 @@ class ShopeeVideoController extends Controller
             abort_if(! is_array($state) || ($state['exp'] ?? 0) < time(), 400);
             $code = (string) $request->query('code');
             abort_if($code === '', 400);
-            $t = (new ShopeeVideoClient)->getToken($code);
+            $t = (new ShopeeVideoClient)->getToken($code, $request->integer('shop_id') ?: null);
             $users = array_values($t['user_id_list'] ?? []);
             $shops = array_values($t['shop_id_list'] ?? []);
             abort_if(! $users, 422, 'Shopee tidak mengirim user_id.');

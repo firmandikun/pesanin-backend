@@ -44,7 +44,7 @@ class ShopeeVideoTest extends TestCase
 
     public function test_authorization_stores_one_account_per_shopee_user(): void
     {
-        Http::fake(['sv.test/api/v2/public/get_access_token*' => Http::response(['error' => '', 'shop_id_list' => [555], 'user_id_list' => [777], 'access_token' => 'AT', 'refresh_token' => 'RT', 'expire_in' => 14400])]);
+        Http::fake(['sv.test/api/v2/auth/token/get*' => Http::response(['error' => '', 'shop_id_list' => [555], 'user_id_list' => [777], 'access_token' => 'AT', 'refresh_token' => 'RT', 'expire_in' => 14400])]);
         $state = Crypt::encryptString(json_encode(['uid' => $this->user->id, 'exp' => now()->addMinutes(5)->timestamp]));
 
         $this->get('/api/shopee-video/callback?code=C1&state='.urlencode($state))->assertRedirectContains('/marketplace/video?connected=1');
