@@ -110,7 +110,7 @@ class ShopeeVideoTest extends TestCase
             'sv.test/api/v2/media/init_video_upload*' => Http::response(['error' => '', 'response' => ['video_upload_id' => 'sg-1', 'part_size' => 1000]]),
             'sv.test/api/v2/media/upload_video_part*' => Http::response(['error' => '']),
             'sv.test/api/v2/media/complete_video_upload*' => Http::response(['error' => '']),
-            'sv.test/api/v2/media/get_video_upload_result*' => Http::response(['error' => '', 'response' => ['status' => 'SUCCEEDED', 'video_info' => ['duration' => 11]]]),
+            'sv.test/api/v2/media/get_video_upload_result*' => Http::response(['error' => '', 'response' => ['status' => 'SUCCEED', 'video_info' => ['duration' => 11]]]),
             'sv.test/api/v2/video/get_cover_list*' => Http::response(['error' => '', 'response' => ['image_url_list' => ['c0', 'c1', 'c2', 'c3']]]),
             'sv.test/api/v2/video/edit_video_info*' => Http::response(['error' => '', 'response' => ['success_list' => ['sg-1'], 'failure_list' => []]]),
             'sv.test/api/v2/video/post_video*' => Http::response(['error' => '', 'response' => ['success_list' => ['sg-1']]]),

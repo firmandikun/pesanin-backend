@@ -126,7 +126,8 @@ class ShopeeVideoClient
             throw new ShopeeException('Shopee gagal memproses video: '.((string) ($r['reason'] ?? '') ?: $status), 'video_'.strtolower($status));
         }
 
-        return $status === 'SUCCEEDED' ? $r : null;
+        // v2.media answers SUCCEED (seen live), v2.media_space SUCCEEDED: accept both.
+        return in_array($status, ['SUCCEED', 'SUCCEEDED'], true) ? $r : null;
     }
 
     private function uploadPart(string $id, int $seq, string $chunk): void
