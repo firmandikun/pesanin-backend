@@ -891,6 +891,18 @@ class ShopeeSync
         return "shopee:booking_arranged:{$bookingId}";
     }
 
+    /**
+     * Order detail of an order the seller must not arrange: fulfilled by Shopee, or Advance Fulfilment ("Pengiriman
+     * Kilat") — `advance_package` = will be matched with a booking, `booking_sn` = already matched. ship_order refuses
+     * these with logistics.error_booking_order, and every refusal lowers the API success rate Shopee requires (> 90%).
+     */
+    public static function shipsItself(array $d): bool
+    {
+        return ($d['fulfillment_flag'] ?? '') === 'fulfilled_by_shopee'
+            || ! empty($d['booking_sn'])
+            || filter_var($d['advance_package'] ?? false, FILTER_VALIDATE_BOOLEAN);
+    }
+
     /** Shopee accepted ship_order: show the order as arranged now, whatever the next few reads say. */
     public static function markArranged(Order $order): void
     {
@@ -1061,7 +1073,7 @@ class ShopeeSync
                 'channel' => 'shopee', 'source' => 'marketplace', 'external_status' => $d['order_status'] ?? null,
                 // Shopee-fulfilled / Advance Fulfilment orders are shipped by Shopee; the seller must not arrange
                 // them manually. Never clear a flag a failed manual-arrange already set.
-                'shopee_auto_ship' => ($d['fulfillment_flag'] ?? '') === 'fulfilled_by_shopee' || (bool) ($order->shopee_auto_ship ?? false),
+                'shopee_auto_ship' => self::shipsItself($d) || (bool) ($order->shopee_auto_ship ?? false),
                 'items' => $items->all(), 'product_id' => $items->firstWhere('product_id')['product_id'] ?? null,
                 'customer_name' => $addr['name'] ?? ($d['buyer_username'] ?? null), 'phone' => $addr['phone'] ?? null,
                 'address' => $addr['full_address'] ?? null, 'province' => $addr['state'] ?? null, 'city' => $addr['city'] ?? null,

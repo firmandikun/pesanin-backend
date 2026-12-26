@@ -20,7 +20,7 @@ class ShopeeShipper
      * Advance Fulfilment / Shopee-fulfilled orders cannot be arranged by the seller: every ship_order for them fails
      * and lowers the app's ship_order success rate (Shopee Open Platform requires > 90%). Orders already marked are
      * skipped; the others (the Go sync does not set the mark) are checked with one get_order_detail per 50 orders
-     * of a shop and marked when Shopee says fulfilled_by_shopee. A failed check lets the order through as before.
+     * of a shop and marked when Shopee ships it itself (ShopeeSync::shipsItself). A failed check lets the order through as before.
      *
      * @param  iterable<Order>  $orders
      * @return array<int, bool> by order id: true = Shopee ships it, do not arrange
@@ -40,12 +40,12 @@ class ShopeeShipper
             foreach (array_chunk($group, 50) as $chunk) {
                 try {
                     $flags = collect($this->api->orderDetail($shop, array_map(fn ($o) => $o->external_order_sn, $chunk)))
-                        ->mapWithKeys(fn ($d) => [$d['order_sn'] ?? '' => $d['fulfillment_flag'] ?? '']);
+                        ->mapWithKeys(fn ($d) => [$d['order_sn'] ?? '' => ShopeeSync::shipsItself($d)]);
                 } catch (\Throwable) {
                     continue;
                 }
                 foreach ($chunk as $o) {
-                    if (($flags[$o->external_order_sn] ?? '') === 'fulfilled_by_shopee') {
+                    if ($flags[$o->external_order_sn] ?? false) {
                         $o->update(['shopee_auto_ship' => true]);
                         $out[$o->id] = true;
                     }
