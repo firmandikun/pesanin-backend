@@ -86,8 +86,8 @@ class ShopeeVideoClient
 
     // ── Upload (v2.media.*, business 3 = video, scene 1 = Shopee Video) ──
 
-    /** Upload a local MP4 and return its video_upload_id once Shopee finished transcoding. */
-    public function uploadVideo(string $file, int $duration, int $waitSeconds = 300): array
+    /** Upload a local MP4 and return its video_upload_id; Shopee then transcodes it (see uploadResult()). */
+    public function uploadVideo(string $file, int $duration): string
     {
         $size = filesize($file);
         $init = $this->partnerPost('/api/v2/media/init_video_upload', [
@@ -110,20 +110,23 @@ class ShopeeVideoClient
         }
         $this->partnerPost('/api/v2/media/complete_video_upload', ['video_upload_id' => $id], 120);
 
-        $until = time() + $waitSeconds;
-        do {
-            $r = $this->partnerGet('/api/v2/media/get_video_upload_result', ['video_upload_id' => $id]);
-            $status = (string) ($r['status'] ?? '');
-            if ($status === 'SUCCEEDED') {
-                return ['video_upload_id' => $id] + $r;
-            }
-            if (in_array($status, ['FAILED', 'CANCELLED'], true)) {
-                throw new ShopeeException('Shopee gagal memproses video: '.((string) ($r['reason'] ?? '') ?: $status), 'video_'.strtolower($status));
-            }
-            sleep(3);
-        } while (time() < $until);
+        return $id;
+    }
 
-        throw new ShopeeException('Shopee masih memproses video. Coba posting lagi beberapa menit lagi.', 'video_processing');
+    /**
+     * Transcoding result of an uploaded video: null while Shopee is still working on it (can take minutes).
+     *
+     * @throws ShopeeException video_failed / video_cancelled when Shopee gave up on this upload
+     */
+    public function uploadResult(string $uploadId): ?array
+    {
+        $r = $this->partnerGet('/api/v2/media/get_video_upload_result', ['video_upload_id' => $uploadId]);
+        $status = (string) ($r['status'] ?? '');
+        if (in_array($status, ['FAILED', 'CANCELLED'], true)) {
+            throw new ShopeeException('Shopee gagal memproses video: '.((string) ($r['reason'] ?? '') ?: $status), 'video_'.strtolower($status));
+        }
+
+        return $status === 'SUCCEEDED' ? $r : null;
     }
 
     private function uploadPart(string $id, int $seq, string $chunk): void

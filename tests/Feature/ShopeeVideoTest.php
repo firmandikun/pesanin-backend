@@ -73,7 +73,7 @@ class ShopeeVideoTest extends TestCase
         $this->assertCount(1, $res);
         $v = ShopeeVideo::sole();
         $this->assertSame(['queued', 'promo', 150000, [9001]], [$v->status, $v->template, $v->spec['original_price'], $v->linked_item_ids]);
-        Queue::assertPushed(RenderShopeeVideo::class, fn ($j) => $j->videoId === $v->id);
+        Queue::assertPushed(RenderShopeeVideo::class, fn ($j) => $j->videoId === $v->id && $j->connection === 'database');
 
         $this->postJson('/api/shopee-video/videos', ['listing_ids' => [$l->id], 'template' => 'nope'])->assertUnprocessable();
     }
@@ -121,7 +121,7 @@ class ShopeeVideoTest extends TestCase
         $this->postJson("/api/shopee-video/videos/{$v->id}/publish", ['account_id' => $acc->id, 'caption' => 'Kaos adem', 'scheduled_at' => now()->addMinutes(5)->toIso8601String()])
             ->assertUnprocessable(); // Shopee: at least 15 minutes ahead
         $this->postJson("/api/shopee-video/videos/{$v->id}/publish", ['account_id' => $acc->id, 'caption' => 'Kaos adem'])->assertOk()->assertJsonPath('status', 'uploading');
-        Queue::assertPushed(PublishShopeeVideo::class);
+        Queue::assertPushed(PublishShopeeVideo::class, fn ($j) => $j->connection === 'database');
 
         (new PublishShopeeVideo($v->id))->handle();
 
@@ -133,6 +133,39 @@ class ShopeeVideoTest extends TestCase
             && $r['video_upload_list'][0]['scheduled_info'] === ['scheduled_post' => false]);
         Http::assertSent(fn (HttpRequest $r) => str_contains($r->url(), 'init_video_upload') && $r['business'] === 3 && $r['scene'] === 1 && ! str_contains($r->url(), 'user_id'));
         Storage::disk('local')->delete('shopee-videos/t/1.mp4');
+    }
+
+    public function test_publish_requeues_itself_while_shopee_is_transcoding(): void
+    {
+        $acc = ShopeeVideoAccount::create(['user_id' => $this->user->id, 'marketplace_shop_id' => $this->shop->id, 'shopee_user_id' => 777, 'shop_id' => 555,
+            'access_token' => 'AT', 'refresh_token' => 'RT', 'access_expires_at' => now()->addHours(3)]);
+        $v = ShopeeVideo::create(['user_id' => $this->user->id, 'marketplace_shop_id' => $this->shop->id, 'item_id' => 9001, 'title' => 'Kaos', 'template' => 'showcase',
+            'status' => 'uploading', 'spec' => [], 'duration' => 11, 'video_upload_id' => 'sg-1', 'shopee_video_account_id' => $acc->id]);
+        Http::fake(['sv.test/api/v2/media/get_video_upload_result*' => Http::sequence()
+            ->push(['error' => '', 'response' => ['status' => 'TRANSCODING']])
+            ->push(['error' => '', 'response' => ['status' => 'TRANSCODING']])
+            ->push(['error' => '', 'response' => ['status' => 'FAILED', 'reason' => 'rusak']])]);
+        Queue::fake();
+
+        (new PublishShopeeVideo($v->id, false, true))->handle();
+        $this->assertSame(['uploading', 'sg-1'], [$v->fresh()->status, $v->fresh()->video_upload_id]);
+        Queue::assertPushed(PublishShopeeVideo::class, fn ($j) => $j->checks === 1 && ! $j->allowDuet && $j->delay === PublishShopeeVideo::CHECK_SECONDS);
+
+        (new PublishShopeeVideo($v->id, checks: PublishShopeeVideo::MAX_CHECKS))->handle();
+        $this->assertSame(['failed', 'sg-1'], [$v->fresh()->status, $v->fresh()->video_upload_id]); // retry resumes this upload
+        Queue::assertPushed(PublishShopeeVideo::class, 1);
+
+        $v->fresh()->update(['status' => 'uploading']);
+        (new PublishShopeeVideo($v->id))->handle();
+        $this->assertSame(['failed', null], [$v->fresh()->status, $v->fresh()->video_upload_id]); // Shopee gave up: upload again
+        Http::assertNotSent(fn (HttpRequest $r) => str_contains($r->url(), 'post_video'));
+    }
+
+    public function test_killed_publish_does_not_stay_uploading(): void
+    {
+        $v = ShopeeVideo::create(['user_id' => $this->user->id, 'marketplace_shop_id' => $this->shop->id, 'item_id' => 9001, 'title' => 'Kaos', 'template' => 'showcase', 'status' => 'uploading', 'spec' => []]);
+        (new PublishShopeeVideo($v->id))->failed(null);
+        $this->assertSame('failed', $v->fresh()->status);
     }
 
     public function test_feed_image_is_rendered_from_the_product_photo(): void

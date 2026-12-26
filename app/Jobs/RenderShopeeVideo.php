@@ -21,7 +21,10 @@ class RenderShopeeVideo implements ShouldQueue
 
     public int $timeout = 600;
 
-    public function __construct(public int $videoId) {}
+    public function __construct(public int $videoId)
+    {
+        $this->onConnection(config('services.shopee_video.queue', 'database'));
+    }
 
     public function handle(): void
     {

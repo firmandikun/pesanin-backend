@@ -131,6 +131,8 @@ return [
         'auth_host' => env('SHOPEE_VIDEO_ENV', 'sandbox') === 'live' ? 'https://open.shopee.com' : 'https://open.sandbox.test-stable.shopee.com',
         'redirect' => env('SHOPEE_VIDEO_REDIRECT_URL') ?: rtrim(env('APP_URL', 'http://localhost:8000'), '/').'/api/shopee-video/callback',
         'ffmpeg' => env('FFMPEG_BINARY', 'ffmpeg'),
+        // Render and upload take minutes: never on the sync connection (php-fpm kills the request after 120 s).
+        'queue' => 'database',
     ],
 
     'shopee' => [
