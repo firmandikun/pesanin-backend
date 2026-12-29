@@ -438,10 +438,19 @@ class LabelController extends Controller
         ]);
         abort_if($d['scope'] === 'selected' && empty($d['order_ids']) && empty($d['booking_ids']), 422, 'Pilih pesanan yang akan dicetak.');
         // Pengiriman Kilat: fetch the AWB numbers Shopee has issued but Pesanin doesn't have yet, so the job can print them.
-        if (! empty($d['booking_ids']) || $d['scope'] !== 'selected') {
+        if (! empty($d['booking_ids'])) {
             \App\Support\Shopee\BookingTracking::fill(\App\Models\ShopeeBooking::where('user_id', $request->user()->id)
-                ->when($d['scope'] === 'selected', fn ($q) => $q->whereIn('id', $d['booking_ids']))->where('booking_status', 'PROCESSED')
+                ->whereIn('id', $d['booking_ids'])->where('booking_status', 'PROCESSED')
                 ->where(fn ($q) => $q->whereNull('tracking_number')->orWhere('tracking_number', ''))->limit(300)->get());
+        }
+        // "Cetak semua resi baru / semua": regular orders only. Instant parcels and Pengiriman Kilat are printed from
+        // their own tab / filter, so they must not slip into this batch (the worker only knows "new"/"all", so
+        // the ids are resolved here and the job runs as a selection).
+        if ($d['scope'] !== 'selected') {
+            [$orders] = \App\Support\AwbBatch::collect($request->user(), $d['scope'], [], [], \App\Support\AwbPrintJobs::MAX);
+            $ids = $orders->isEmpty() ? [] : OrderController::instant(\App\Models\Order::whereIn('id', $orders->pluck('id')), false)->pluck('id')->all();
+            abort_if(! $ids, 422, 'Tidak ada resi pesanan biasa yang siap dicetak. Resi Instan dan Pengiriman Kilat dicetak dari tab/filternya masing-masing.');
+            $d = ['scope' => 'selected', 'order_ids' => $ids, 'booking_ids' => []];
         }
         $job = \App\Support\AwbPrintJobs::start($request->user(), $d['scope'], $d['order_ids'] ?? [], $d['booking_ids'] ?? []);
 

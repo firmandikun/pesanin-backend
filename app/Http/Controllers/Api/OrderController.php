@@ -371,8 +371,18 @@ class OrderController extends Controller
      * The Shopee order tabs (Perlu Dikirim / Perlu diproses / Telah diproses / Dikirim / …) as a query filter.
      * Shared by the orders page and the dashboard cards so their counts always match.
      */
+    /** Instant couriers (SPX / GoSend / GrabExpress Instant, Prioritas too): listed and printed under the Instan tab only. */
+    public static function instant(Builder $q, bool $is = true): Builder
+    {
+        return $is
+            ? $q->where(fn ($w) => $w->where('courier', 'like', '%instant%')->orWhere('courier_service', 'like', '%instant%'))
+            : $q->where(fn ($w) => $w->where(fn ($c) => $c->whereNull('courier')->orWhere('courier', 'not like', '%instant%'))
+                ->where(fn ($c) => $c->whereNull('courier_service')->orWhere('courier_service', 'not like', '%instant%')));
+    }
+
     public static function applyShopeeState(Builder $q, string $state, bool $doneAll = false): Builder
     {
+        $notInstant = fn ($w) => self::instant($w, false);
         // Like Seller Centre, a buyer's pending cancel request (IN_CANCEL) stays in "Perlu Dikirim" until the seller answers:
         // under "Siap diserahkan" once a resi exists, otherwise under "Perlu dikirim".
         $inCancel = fn ($w, bool $arranged) => $w->where('external_status', 'IN_CANCEL')
@@ -382,16 +392,16 @@ class OrderController extends Controller
             // are excluded from the "Perlu Dikirim" states below.
             'advance' => $q->where('shopee_auto_ship', true)->whereIn('external_status', ['PENDING', 'READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP']),
             // "Tertunda": paid orders Shopee is still reviewing; they cannot be arranged until Shopee releases them.
-            'pending' => $q->where('shopee_auto_ship', false)->where('external_status', 'PENDING'),
-            'to_ship' => $q->where('shopee_auto_ship', false)->where(fn ($w) => $w->where('external_status', 'READY_TO_SHIP')->orWhere(fn ($x) => $inCancel($x, false))),
+            // Instant parcels are kept out of the Perlu Dikirim states (own tab, printed separately).
+            'pending' => $q->where('shopee_auto_ship', false)->where('external_status', 'PENDING')->where($notInstant),
+            'to_ship' => $q->where('shopee_auto_ship', false)->where(fn ($w) => $w->where('external_status', 'READY_TO_SHIP')->orWhere(fn ($x) => $inCancel($x, false)))->where($notInstant),
             // Seller Centre's "Perlu Dikirim" tab: both of the above.
-            'perlu_kirim' => $q->where('shopee_auto_ship', false)->whereIn('external_status', ['PENDING', 'READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP', 'IN_CANCEL']),
+            'perlu_kirim' => $q->where('shopee_auto_ship', false)->whereIn('external_status', ['PENDING', 'READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP', 'IN_CANCEL'])->where($notInstant),
             // "Instan": parcels still to send with an instant courier (SPX / GoSend / GrabExpress Instant, Prioritas too).
-            // Their deadline is hours, not days, so they get their own tab; they stay in "Perlu Dikirim" as well.
-            'instan' => $q->where('shopee_auto_ship', false)->whereIn('external_status', ['READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP', 'IN_CANCEL'])
-                ->where(fn ($w) => $w->where('courier', 'like', '%instant%')->orWhere('courier_service', 'like', '%instant%')),
+            // Their deadline is hours, not days, so they get their own tab (and are left out of "Perlu Dikirim").
+            'instan' => self::instant($q->where('shopee_auto_ship', false)->whereIn('external_status', ['READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP', 'IN_CANCEL'])),
             // Already arranged; a failed pickup (RETRY_SHIP) waits for the courier to come back.
-            'processed' => $q->where('shopee_auto_ship', false)->where(fn ($w) => $w->whereIn('external_status', ['PROCESSED', 'RETRY_SHIP'])->orWhere(fn ($x) => $inCancel($x, true))),
+            'processed' => $q->where('shopee_auto_ship', false)->where(fn ($w) => $w->whereIn('external_status', ['PROCESSED', 'RETRY_SHIP'])->orWhere(fn ($x) => $inCancel($x, true)))->where($notInstant),
             // Pembatalan diajukan oleh pembeli (IN_CANCEL)
             'in_cancel', 'IN_CANCEL' => $q->where('external_status', 'IN_CANCEL'),
             // Seller Centre keeps a parcel being returned (TO_RETURN) under "Dikirim" too.
