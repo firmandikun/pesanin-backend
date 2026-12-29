@@ -100,9 +100,11 @@ class OrderController extends Controller
                 'cancel_requests' => $shopFilter($request->user()->orders()->where('channel', 'shopee')->where('external_status', 'IN_CANCEL'))->count(),
             ];
             // Jasa Kirim choices for the Shopee page filter.
-            $extra['couriers'] = $request->user()->orders()->where('channel', 'shopee')
-                ->when($request->query('marketplace_shop_id'), fn ($b, $id) => $b->where('marketplace_shop_id', $id))
-                ->selectRaw("COALESCE(NULLIF(courier_service, ''), courier) as c")->distinct()->pluck('c')->filter()->sort()->values();
+            // DISTINCT over every order of the seller (~1.7 s at 70k orders) on each page load; the list rarely changes.
+            $shopId = (int) $request->query('marketplace_shop_id');
+            $extra['couriers'] = \Illuminate\Support\Facades\Cache::remember("shopee:couriers:{$request->user()->id}:{$shopId}", 600, fn () => $request->user()->orders()->where('channel', 'shopee')
+                ->when($shopId, fn ($b, $id) => $b->where('marketplace_shop_id', $id))
+                ->selectRaw("COALESCE(NULLIF(courier_service, ''), courier) as c")->distinct()->pluck('c')->filter()->sort()->values()->all());
         }
 
         return ['orders' => $orders, 'stats' => $stats, 'bookings' => $this->bookings($request)] + $extra;
