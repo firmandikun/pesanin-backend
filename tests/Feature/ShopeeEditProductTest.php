@@ -148,4 +148,30 @@ class ShopeeEditProductTest extends TestCase
         Sanctum::actingAs(User::factory()->create());
         $this->putJson("/api/marketplace/publish/{$this->shop->id}/items/555", $this->body())->assertNotFound();
     }
+
+    public function test_existing_video_is_loaded_kept_and_can_be_removed(): void
+    {
+        Http::fake([
+            '*get_item_base_info*' => Http::response(['response' => ['item_list' => [['item_id' => 555, 'item_name' => 'Helm', 'category_id' => 2, 'item_status' => 'NORMAL',
+                'image' => ['image_url_list' => ['https://cf.shopee.co.id/file/abc'], 'image_id_list' => ['abc']],
+                'video_info' => [['video_url' => 'https://cvf.shopee.co.id/file/vid.mp4', 'thumbnail_url' => 'https://cf.shopee.co.id/file/th', 'duration' => 12]]]]]]),
+            '*get_category*' => Http::response(['response' => ['category_list' => []]]),
+            '*get_channel_list*' => Http::response(['response' => ['logistics_channel_list' => [['logistics_channel_id' => 81017, 'logistics_channel_name' => 'J&T', 'enabled' => true]]]]),
+            '*get_model_list*' => Http::response(['response' => []]),
+            '*update_item*' => Http::response(['response' => []]),
+            '*update_price*' => Http::response(['response' => []]),
+            '*update_stock*' => Http::response(['response' => []]),
+            '*unlist_item*' => Http::response(['response' => []]),
+        ]);
+        $this->getJson("/api/marketplace/publish/{$this->shop->id}/items/555/source")->assertOk()
+            ->assertJsonPath('video.url', 'https://cvf.shopee.co.id/file/vid.mp4')->assertJsonPath('video.duration', 12);
+
+        // saved without touching the video: update_item carries no video_upload_id → Shopee keeps it
+        $this->putJson("/api/marketplace/publish/{$this->shop->id}/items/555", $this->body())->assertOk();
+        Http::assertSent(fn (ClientRequest $r) => str_contains($r->url(), 'update_item') && ! array_key_exists('video_upload_id', $r->data()));
+
+        // removed in the form: an empty list clears it
+        $this->putJson("/api/marketplace/publish/{$this->shop->id}/items/555", $this->body(['remove_video' => true]))->assertOk();
+        Http::assertSent(fn (ClientRequest $r) => str_contains($r->url(), 'update_item') && ($r->data()['video_upload_id'] ?? null) === []);
+    }
 }

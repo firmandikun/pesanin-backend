@@ -319,6 +319,7 @@ class ShopeePublishController extends Controller
             'length' => 'nullable|integer|min:1|max:1000', 'width' => 'nullable|integer|min:1|max:1000', 'height' => 'nullable|integer|min:1|max:1000',
             'image_ids' => 'required|array|min:1|max:9', 'image_ids.*' => 'string',
             'video_upload_id' => 'nullable|string|max:150',
+            'remove_video' => 'nullable|boolean', // Ubah produk: the seller deleted the existing video
             'attributes' => 'nullable|array',
             'attributes.*.id' => 'required|integer',
             'attributes.*.value_ids' => 'nullable|array', 'attributes.*.value_ids.*' => 'integer',
@@ -596,6 +597,10 @@ class ShopeePublishController extends Controller
             'brand_id' => (int) ($b['brand']['brand_id'] ?? 0),
             'images' => array_slice($b['image']['image_url_list'] ?? [], 0, 9),
             'image_ids' => array_slice($b['image']['image_id_list'] ?? [], 0, 9),
+            // The product video already on Shopee (Ubah produk shows it; a copy to another shop uploads it again).
+            'video' => ! empty($b['video_info'][0]['video_url'])
+                ? ['url' => $b['video_info'][0]['video_url'], 'thumbnail_url' => $b['video_info'][0]['thumbnail_url'] ?? null, 'duration' => (int) ($b['video_info'][0]['duration'] ?? 0)]
+                : null,
             'item_status' => $b['item_status'] ?? null,
             'attributes' => collect($b['attribute_list'] ?? [])->map(fn ($a) => [
                 'id' => (int) $a['attribute_id'],
@@ -645,6 +650,10 @@ class ShopeePublishController extends Controller
 
             // 1. Item info. Price, stock and status go through their own endpoints.
             $fields = collect($p['item'])->except(['original_price', 'seller_stock', 'item_status', 'scheduled_publish_time'])->all();
+            // No new video = keep the one on Shopee; an explicit removal sends an empty list.
+            if (empty($d['video_upload_id']) && ! empty($d['remove_video'])) {
+                $fields['video_upload_id'] = [];
+            }
             if (! $newModels) {
                 $fields['item_sku'] = $d['sku'] ?? '';
             }
