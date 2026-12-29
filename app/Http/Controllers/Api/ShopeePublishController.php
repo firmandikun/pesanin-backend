@@ -334,6 +334,7 @@ class ShopeePublishController extends Controller
             'models.*.stock' => 'required|integer|min:0',
             'models.*.cost_price' => 'nullable|integer|min:0|max:1000000000',
             'models.*.sku' => 'nullable|string|max:100',
+            'models.*.model_id' => 'nullable|integer', // "Ubah produk": the Shopee variation this row edits
             'gtin' => ['nullable', 'string', 'regex:/^(00|\d{8,14})$/'],
             'condition' => 'nullable|in:NEW,USED',
             'dangerous' => 'nullable|boolean',
@@ -578,8 +579,13 @@ class ShopeePublishController extends Controller
         $desc = ($b['description_type'] ?? 'normal') === 'extended'
             ? collect($b['description_info']['extended_description']['field_list'] ?? [])->where('field_type', 'text')->pluck('text')->implode("\n")
             : ($b['description'] ?? '');
-        $tiers = collect($m['tier_variation'] ?? [])->map(fn ($t) => ['name' => mb_substr($t['name'] ?? '', 0, 14), 'options' => collect($t['option_list'] ?? [])->map(fn ($o) => mb_substr($o['option'] ?? '', 0, 20))->all()])->all();
-        $models = $tiers ? collect($m['model'] ?? [])->map(fn ($x) => ['index' => $x['tier_index'] ?? [], 'price' => $price($x), 'stock' => $stock($x), 'sku' => $x['model_sku'] ?? ''])->values()->all() : [];
+        $tiers = collect($m['tier_variation'] ?? [])->map(fn ($t) => [
+            'name' => mb_substr($t['name'] ?? '', 0, 14),
+            'options' => collect($t['option_list'] ?? [])->map(fn ($o) => mb_substr($o['option'] ?? '', 0, 20))->all(),
+            // Option photos (first tier): "Ubah produk" keeps them; ids only work in this shop, so copies re-upload.
+            'option_image_urls' => collect($t['option_list'] ?? [])->map(fn ($o) => $o['image']['image_url'] ?? null)->all(),
+        ])->all();
+        $models = $tiers ? collect($m['model'] ?? [])->map(fn ($x) => ['index' => $x['tier_index'] ?? [], 'price' => $price($x), 'stock' => $stock($x), 'sku' => $x['model_sku'] ?? '', 'model_id' => (int) ($x['model_id'] ?? 0)])->values()->all() : [];
         $gtin = $b['gtin_code'] ?? collect($m['model'] ?? [])->pluck('gtin_code')->filter()->first();
 
         return [
@@ -589,6 +595,8 @@ class ShopeePublishController extends Controller
             'category' => $this->leaves($shop)->get((int) ($b['category_id'] ?? 0)),
             'brand_id' => (int) ($b['brand']['brand_id'] ?? 0),
             'images' => array_slice($b['image']['image_url_list'] ?? [], 0, 9),
+            'image_ids' => array_slice($b['image']['image_id_list'] ?? [], 0, 9),
+            'item_status' => $b['item_status'] ?? null,
             'attributes' => collect($b['attribute_list'] ?? [])->map(fn ($a) => [
                 'id' => (int) $a['attribute_id'],
                 'value_ids' => collect($a['attribute_value_list'] ?? [])->pluck('value_id')->filter()->map(fn ($v) => (int) $v)->values()->all(),
@@ -610,6 +618,128 @@ class ShopeePublishController extends Controller
             'days_to_ship' => (int) ($b['pre_order']['days_to_ship'] ?? 0),
             'gtin' => $gtin && $gtin !== '00' ? $gtin : null,
         ];
+    }
+
+    /**
+     * "Ubah produk": save the form onto the existing Shopee item instead of creating a new one (the seller no longer
+     * has to go to Seller Centre, which asks for QR verification). Same validation as publishing, then:
+     * update_item (info, photos, category, specs, shipping…), variations reconciled by option name (removed options
+     * → delete_model, kept → update_tier_variation, new → add_model), prices / stock / SKU per model, show / archive.
+     */
+    public function update(Request $request, MarketplaceShop $shop, int $item)
+    {
+        abort_unless($shop->user_id === $request->user()->id && $shop->status === 'active', 404);
+        $p = $this->preparePublish($request, $shop);
+        $d = $p['d'];
+        $api = new ShopeeClient;
+        $warnings = [];
+        try {
+            $old = $api->modelList($shop, $item);
+            $oldTiers = $old['tier_variation'] ?? [];
+            $oldModels = collect($old['model'] ?? []);
+            $newTiers = $d['tiers'] ?? [];
+            $newModels = $d['models'] ?? [];
+            abort_if(! $oldTiers && $newTiers, 422, 'Produk ini belum punya variasi. Menambah variasi ke produk tanpa variasi belum bisa dari Pesanin — buat produk baru dengan variasinya, atau ubah di Seller Centre.');
+            abort_if($oldTiers && ! $newTiers, 422, 'Menghapus semua variasi belum bisa dari Pesanin. Sisakan minimal satu opsi, atau ubah di Seller Centre.');
+            abort_if($oldTiers && count($oldTiers) !== count($newTiers), 422, 'Jumlah tingkat variasi tidak boleh diubah (mis. dari 1 variasi menjadi 2). Ubah nama/opsinya saja, atau ubah di Seller Centre.');
+
+            // 1. Item info. Price, stock and status go through their own endpoints.
+            $fields = collect($p['item'])->except(['original_price', 'seller_stock', 'item_status', 'scheduled_publish_time'])->all();
+            if (! $newModels) {
+                $fields['item_sku'] = $d['sku'] ?? '';
+            }
+            $api->updateItem($shop, $item, $fields);
+
+            $listings = []; // model_id => [modelName, sku, price, stock, cost]
+            if (! $newTiers) {
+                $failP = $api->updatePrice($shop, $item, [0 => $d['price']]);
+                $failS = $api->updateStocks($shop, $item, [0 => $d['stock']]);
+                foreach ($failP + $failS as $reason) {
+                    $warnings[] = $reason;
+                }
+                $listings[0] = [null, $d['sku'] ?? null, $d['price'], $d['stock'], $d['cost_price'] ?? null];
+            } else {
+                // 2. Variations, matched by option names (positions may move when options are added or removed).
+                $oldName = fn (array $idx) => collect($idx)->map(fn ($i, $k) => (string) ($oldTiers[$k]['option_list'][$i]['option'] ?? ''))->implode("\u{1}");
+                $newName = fn (array $idx) => collect($idx)->map(fn ($i, $k) => (string) ($newTiers[$k]['options'][$i] ?? ''))->implode("\u{1}");
+                $byName = $oldModels->keyBy(fn ($m) => $oldName($m['tier_index'] ?? []));
+                $byId = $oldModels->keyBy(fn ($m) => (int) $m['model_id']);
+                $kept = [];
+                $added = [];
+                foreach ($newModels as $nm) {
+                    // The form sends the Shopee model_id of every variation it loaded (kept through renames);
+                    // without one, an identical option name still means the same variation.
+                    $om = (! empty($nm['model_id']) ? $byId->get((int) $nm['model_id']) : null) ?? $byName->get($newName($nm['index']));
+                    if ($om && isset($kept[(int) $om['model_id']])) {
+                        $om = null;
+                    }
+                    if ($om) {
+                        $kept[(int) $om['model_id']] = $nm;
+                    } else {
+                        $added[] = $nm;
+                    }
+                }
+                $removed = $oldModels->reject(fn ($m) => isset($kept[(int) $m['model_id']]))->pluck('model_id')->map(fn ($id) => (int) $id)->all();
+                abort_if(! $kept, 422, 'Minimal satu variasi lama harus tetap ada. Untuk mengganti semua variasi, buat produk baru.');
+
+                foreach ($removed as $mid) {
+                    $api->deleteModel($shop, $item, $mid);
+                }
+                $api->updateTierVariationClassic($shop, $item,
+                    collect($newTiers)->map(fn ($t, $ti) => ['name' => $t['name'], 'option_list' => collect($t['options'])->map(function ($o, $oi) use ($t, $ti) {
+                        $img = $ti === 0 ? ($t['option_images'][$oi] ?? null) : null;
+
+                        return ['option' => $o] + ($img ? ['image' => ['image_id' => $img]] : []);
+                    })->all()])->all(),
+                    collect($kept)->map(fn ($nm, $mid) => ['tier_index' => $nm['index'], 'model_id' => (int) $mid])->values()->all());
+                if ($added) {
+                    foreach ($api->addModels($shop, $item, collect($added)->map(fn ($m) => array_filter([
+                        'tier_index' => $m['index'], 'original_price' => $m['price'], 'seller_stock' => [['stock' => $m['stock']]], 'model_sku' => $m['sku'] ?? null,
+                    ], fn ($v) => $v !== null))->all()) as $res) {
+                        $nm = collect($added)->first(fn ($m) => $m['index'] === ($res['tier_index'] ?? null));
+                        if ($nm && ! empty($res['model_id'])) {
+                            $listings[(int) $res['model_id']] = [$this->optionLabel($newTiers, $nm['index']), $nm['sku'] ?? null, $nm['price'], $nm['stock'], $nm['cost_price'] ?? null];
+                        }
+                    }
+                }
+                foreach ($api->updatePrice($shop, $item, collect($kept)->map(fn ($m) => $m['price'])->all())
+                    + $api->updateStocks($shop, $item, collect($kept)->map(fn ($m) => $m['stock'])->all()) as $reason) {
+                    $warnings[] = $reason;
+                }
+                $skus = collect($kept)->filter(fn ($nm, $mid) => (string) ($nm['sku'] ?? '') !== (string) ($oldModels->firstWhere('model_id', $mid)['model_sku'] ?? ''))
+                    ->map(fn ($nm) => (string) ($nm['sku'] ?? ''))->all();
+                if ($skus) {
+                    foreach ($api->updateModelSkus($shop, $item, $skus) as $reason) {
+                        $warnings[] = "SKU: {$reason}";
+                    }
+                }
+                foreach ($kept as $mid => $nm) {
+                    $listings[$mid] = [$this->optionLabel($newTiers, $nm['index']), $nm['sku'] ?? null, $nm['price'], $nm['stock'], $nm['cost_price'] ?? null];
+                }
+                MarketplaceListing::where('marketplace_shop_id', $shop->id)->where('item_id', $item)->whereIn('model_id', $removed ?: [-1])->delete();
+            }
+
+            // 3. Tampilkan / Arsipkan.
+            $status = $p['item_status'];
+            $api->unlistItems($shop, [$item => $status === 'UNLIST']);
+        } catch (ShopeeException $e) {
+            return response()->json(['message' => self::translateShopeeError($e->getMessage()), 'item_id' => $item], 422);
+        }
+
+        $product = $p['product_id'] ? Product::where('user_id', $request->user()->id)->find($p['product_id']) : null;
+        $image = $this->imageUrl($d['image_ids'][0]);
+        foreach ($listings as $mid => [$modelName, $sku, $price, $stock, $cost]) {
+            $this->listing($shop, $product, $item, (int) $mid, $d['name'], $modelName, $sku, (int) $price, (int) $stock, $image, $status, $cost);
+        }
+        ActivityLog::record($request->user(), 'marketplace.update', "Ubah \"{$d['name']}\" di {$shop->shop_name}");
+
+        return ['item_id' => $item, 'listings' => count($listings), 'shop' => $shop->shop_name, 'status' => $status, 'warnings' => $warnings]
+            + $this->liveStatus($api, $shop, $item);
+    }
+
+    private function optionLabel(array $tiers, array $index): string
+    {
+        return collect($index)->map(fn ($i, $k) => $tiers[$k]['options'][$i] ?? '')->implode(', ');
     }
 
     /** "Cek status": what Shopee says about an uploaded item now (it may still be under review, or banned). */

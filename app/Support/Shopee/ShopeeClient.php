@@ -257,6 +257,33 @@ class ShopeeClient
         $this->post($shop, '/api/v2/product/update_tier_variation', ['item_id' => $itemId, 'standardise_tier_variation' => $tiers, 'model_list' => $modelList]);
     }
 
+    /**
+     * Replace the item's variation tiers in the classic format (name + option_list[{option, image}]) and map every
+     * kept model to its new tier_index. Used by "Ubah produk", where option names/images come from the form.
+     *
+     * @param  list<array{name: string, option_list: list<array>}>  $tiers
+     * @param  list<array{tier_index: int[], model_id: int}>  $modelList
+     */
+    public function updateTierVariationClassic(MarketplaceShop $shop, int $itemId, array $tiers, array $modelList): void
+    {
+        $this->post($shop, '/api/v2/product/update_tier_variation', ['item_id' => $itemId, 'tier_variation' => $tiers, 'model_list' => $modelList]);
+    }
+
+    /** @param array<int, string> $skus model_id => model_sku @return array<int, string> failed model_id => reason */
+    public function updateModelSkus(MarketplaceShop $shop, int $itemId, array $skus): array
+    {
+        $fail = [];
+        foreach (array_chunk($skus, 50, true) as $chunk) {
+            $res = $this->post($shop, '/api/v2/product/update_model', ['item_id' => $itemId,
+                'model' => collect($chunk)->map(fn ($sku, $id) => ['model_id' => (int) $id, 'model_sku' => (string) $sku])->values()->all()]);
+            foreach ($res['response']['failure_list'] ?? [] as $f) {
+                $fail[(int) ($f['model_id'] ?? 0)] = (string) ($f['failed_reason'] ?? 'ditolak Shopee');
+            }
+        }
+
+        return $fail;
+    }
+
     public function modelList(MarketplaceShop $shop, int $itemId): array
     {
         return $this->get($shop, '/api/v2/product/get_model_list', ['item_id' => $itemId])['response'] ?? [];
