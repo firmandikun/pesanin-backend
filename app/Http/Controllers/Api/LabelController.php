@@ -43,8 +43,9 @@ class LabelController extends Controller
         $ids = array_filter(array_map('intval', explode(',', (string) $request->query('ids'))));
         $bookingIds = array_filter(array_map('intval', explode(',', (string) $request->query('booking_ids'))));
         $api = new ShopeeClient;
-        $out = [];
-        $paramByGroup = [];
+        $rows = [];   // [row, groupKey|null, cacheKeys]
+        $specs = [];  // one Shopee call per shop + courier, fetched concurrently below
+
         foreach ($this->shopeeOrders($request, $ids) as $order) {
             $row = [
                 'kind' => 'order', 'id' => $order->id, 'order_id' => $order->id, 'booking_id' => null,
@@ -52,30 +53,24 @@ class LabelController extends Controller
                 'shop' => $order->marketplaceShop->shop_name, 'methods' => [], 'needs' => [],
                 'slots' => [], 'address' => null, 'branches' => [], 'slugs' => [], 'error' => null,
             ];
+            $group = null;
+            $cache = [];
             if (! in_array($order->external_status, ['READY_TO_SHIP', 'IN_CANCEL'], true)) {
                 $row['error'] = 'Pesanan ini sudah diatur pengirimannya.';
             } elseif ($order->marketplaceShop->is_demo) {
                 $row['methods'] = ['pickup', 'dropoff'];
                 $row['needs'] = ['pickup' => [], 'dropoff' => []];
             } else {
-                $groupKey = $order->marketplace_shop_id.'|'.($order->courier ?: $order->external_order_sn);
-                try {
-                    if (! array_key_exists($groupKey, $paramByGroup)) {
-                        $paramByGroup[$groupKey] = $api->shippingParameter($order->marketplaceShop, $order->external_order_sn);
-                    }
-                    $param = $paramByGroup[$groupKey];
-                    Cache::put("shopee:ship_param:{$order->marketplace_shop_id}:{$order->external_order_sn}", $param, 180);
-                    if ($order->courier) {
-                        Cache::put("shopee:ship_param_courier:{$order->marketplace_shop_id}:{$order->courier}", $param, 180);
-                    }
-                    $this->fillShippingParam($row, $param);
-                } catch (ShopeeException $e) {
-                    $row['error'] = $e->getMessage();
+                $group = 'o|'.$order->marketplace_shop_id.'|'.($order->courier ?: $order->external_order_sn);
+                $specs[$group] ??= ['key' => $group, 'shop' => $order->marketplaceShop, 'method' => 'GET',
+                    'path' => '/api/v2/logistics/get_shipping_parameter', 'data' => ['order_sn' => $order->external_order_sn]];
+                $cache[] = "shopee:ship_param:{$order->marketplace_shop_id}:{$order->external_order_sn}";
+                if ($order->courier) {
+                    $cache[] = "shopee:ship_param_courier:{$order->marketplace_shop_id}:{$order->courier}";
                 }
             }
-            $out[] = $row;
+            $rows[] = [$row, $group, $cache];
         }
-        $bookingParamByGroup = [];
         foreach ($this->shopeeBookings($request, $bookingIds) as $booking) {
             $row = [
                 'kind' => 'booking', 'id' => $booking->id, 'order_id' => null, 'booking_id' => $booking->id,
@@ -83,25 +78,40 @@ class LabelController extends Controller
                 'shop' => $booking->marketplaceShop->shop_name, 'methods' => [], 'needs' => [],
                 'slots' => [], 'address' => null, 'branches' => [], 'slugs' => [], 'error' => null,
             ];
+            $group = null;
+            $cache = [];
             if ($booking->booking_status !== 'READY_TO_SHIP') {
                 $row['error'] = 'Reservasi ini sudah diatur pengirimannya.';
             } elseif ($booking->marketplaceShop->is_demo) {
                 $row['methods'] = ['pickup', 'dropoff'];
                 $row['needs'] = ['pickup' => [], 'dropoff' => []];
             } else {
-                $groupKey = $booking->marketplace_shop_id.'|'.($booking->shipping_carrier ?: $booking->booking_sn);
-                try {
-                    if (! array_key_exists($groupKey, $bookingParamByGroup)) {
-                        $bookingParamByGroup[$groupKey] = $api->bookingShippingParameter($booking->marketplaceShop, $booking->booking_sn);
-                    }
-                    $param = $bookingParamByGroup[$groupKey];
-                    Cache::put("shopee:bk_ship_param:{$booking->marketplace_shop_id}:{$booking->booking_sn}", $param, 180);
-                    if ($booking->shipping_carrier) {
-                        Cache::put("shopee:bk_ship_param_courier:{$booking->marketplace_shop_id}:{$booking->shipping_carrier}", $param, 180);
+                $group = 'b|'.$booking->marketplace_shop_id.'|'.($booking->shipping_carrier ?: $booking->booking_sn);
+                $specs[$group] ??= ['key' => $group, 'shop' => $booking->marketplaceShop, 'method' => 'GET',
+                    'path' => '/api/v2/logistics/get_booking_shipping_parameter', 'data' => ['booking_sn' => $booking->booking_sn]];
+                $cache[] = "shopee:bk_ship_param:{$booking->marketplace_shop_id}:{$booking->booking_sn}";
+                if ($booking->shipping_carrier) {
+                    $cache[] = "shopee:bk_ship_param_courier:{$booking->marketplace_shop_id}:{$booking->shipping_carrier}";
+                }
+            }
+            $rows[] = [$row, $group, $cache];
+        }
+
+        // Was one call after another (37 paket over several shops/couriers ≈ tens of seconds); now 8 at a time.
+        $results = $specs ? $api->poolRequests(array_values($specs), false, 8) : [];
+
+        $out = [];
+        foreach ($rows as [$row, $group, $cache]) {
+            if ($group !== null) {
+                $res = $results[$group] ?? ['ok' => false, 'error' => new ShopeeException('Shopee tidak merespons, coba lagi.')];
+                if ($res['ok']) {
+                    $param = $res['data']['response'] ?? [];
+                    foreach ($cache as $key) {
+                        Cache::put($key, $param, 180);
                     }
                     $this->fillShippingParam($row, $param);
-                } catch (ShopeeException $e) {
-                    $row['error'] = $e->getMessage();
+                } else {
+                    $row['error'] = $res['error']->getMessage();
                 }
             }
             $out[] = $row;
