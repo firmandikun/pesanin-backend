@@ -437,6 +437,12 @@ class LabelController extends Controller
             'booking_ids' => 'nullable|array|max:'.\App\Support\AwbPrintJobs::MAX, 'booking_ids.*' => 'integer',
         ]);
         abort_if($d['scope'] === 'selected' && empty($d['order_ids']) && empty($d['booking_ids']), 422, 'Pilih pesanan yang akan dicetak.');
+        // Pengiriman Kilat: fetch the AWB numbers Shopee has issued but Pesanin doesn't have yet, so the job can print them.
+        if (! empty($d['booking_ids']) || $d['scope'] !== 'selected') {
+            \App\Support\Shopee\BookingTracking::fill(\App\Models\ShopeeBooking::where('user_id', $request->user()->id)
+                ->when($d['scope'] === 'selected', fn ($q) => $q->whereIn('id', $d['booking_ids']))->where('booking_status', 'PROCESSED')
+                ->where(fn ($q) => $q->whereNull('tracking_number')->orWhere('tracking_number', ''))->limit(300)->get());
+        }
         $job = \App\Support\AwbPrintJobs::start($request->user(), $d['scope'], $d['order_ids'] ?? [], $d['booking_ids'] ?? []);
 
         return response()->json(\App\Support\AwbPrintJobs::present($job), 201);

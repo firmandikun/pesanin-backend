@@ -568,6 +568,11 @@ Artisan::command('shopee:fill-tracking {--days=7 : Only orders created within th
         ->where('created_at', '>=', now()->subDays((int) $this->option('days')))
         ->orderBy('id')->limit((int) $this->option('limit'))
         ->get(['id', 'marketplace_shop_id', 'external_order_sn']);
+    // Pengiriman Kilat reservations too: without this their AWB only arrived once Shopee had marked them SHIPPED.
+    $bk = \App\Support\Shopee\BookingTracking::fill(\App\Support\Shopee\BookingTracking::waiting((int) $this->option('days'), (int) $this->option('limit')));
+    if ($bk['filled'] || $bk['failed']) {
+        $this->info("{$bk['filled']} resi Pengiriman Kilat terisi, {$bk['failed']} gagal dibaca.");
+    }
     if ($orders->isEmpty()) {
         return;
     }
@@ -594,7 +599,7 @@ Artisan::command('shopee:fill-tracking {--days=7 : Only orders created within th
     if ($filled || $failed) {
         $this->info("{$filled} resi Shopee terisi, {$failed} gagal dibaca.");
     }
-})->purpose('Fetch Shopee tracking numbers for arranged orders that still have none');
+})->purpose('Fetch Shopee tracking numbers for arranged orders and Pengiriman Kilat reservations that still have none');
 \Illuminate\Support\Facades\Schedule::command('shopee:fill-tracking')->everyTwoMinutes()->withoutOverlapping(10);
 // Raw Shopee push log: applied/failed events older than MARKETPLACE_EVENTS_KEEP_DAYS (default 30) are deleted. Orders are untouched.
 \Illuminate\Support\Facades\Schedule::command('model:prune', ['--model' => [\App\Models\MarketplaceEvent::class]])->dailyAt('03:40')->withoutOverlapping();
