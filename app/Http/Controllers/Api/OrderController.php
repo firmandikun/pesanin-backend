@@ -386,6 +386,10 @@ class OrderController extends Controller
             'to_ship' => $q->where('shopee_auto_ship', false)->where(fn ($w) => $w->where('external_status', 'READY_TO_SHIP')->orWhere(fn ($x) => $inCancel($x, false))),
             // Seller Centre's "Perlu Dikirim" tab: both of the above.
             'perlu_kirim' => $q->where('shopee_auto_ship', false)->whereIn('external_status', ['PENDING', 'READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP', 'IN_CANCEL']),
+            // "Instan": parcels still to send with an instant courier (SPX / GoSend / GrabExpress Instant, Prioritas too).
+            // Their deadline is hours, not days, so they get their own tab; they stay in "Perlu Dikirim" as well.
+            'instan' => $q->where('shopee_auto_ship', false)->whereIn('external_status', ['READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP', 'IN_CANCEL'])
+                ->where(fn ($w) => $w->where('courier', 'like', '%instant%')->orWhere('courier_service', 'like', '%instant%')),
             // Already arranged; a failed pickup (RETRY_SHIP) waits for the courier to come back.
             'processed' => $q->where('shopee_auto_ship', false)->where(fn ($w) => $w->whereIn('external_status', ['PROCESSED', 'RETRY_SHIP'])->orWhere(fn ($x) => $inCancel($x, true))),
             // Pembatalan diajukan oleh pembeli (IN_CANCEL)
