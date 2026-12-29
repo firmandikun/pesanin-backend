@@ -174,4 +174,21 @@ class ShopeeEditProductTest extends TestCase
         $this->putJson("/api/marketplace/publish/{$this->shop->id}/items/555", $this->body(['remove_video' => true]))->assertOk();
         Http::assertSent(fn (ClientRequest $r) => str_contains($r->url(), 'update_item') && ($r->data()['video_upload_id'] ?? null) === []);
     }
+
+    public function test_source_brings_back_the_hpp_saved_in_pesanin(): void
+    {
+        Http::fake([
+            '*get_item_base_info*' => Http::response(['response' => ['item_list' => [['item_id' => 555, 'item_name' => 'Helm', 'category_id' => 2, 'has_model' => true,
+                'image' => ['image_url_list' => [], 'image_id_list' => []]]]]]),
+            '*get_model_list*' => Http::response(['response' => ['tier_variation' => [['name' => 'Warna', 'option_list' => [['option' => 'Hitam'], ['option' => 'Putih']]]],
+                'model' => [['model_id' => 71, 'tier_index' => [0]], ['model_id' => 72, 'tier_index' => [1]]]]]),
+            '*get_category*' => Http::response(['response' => ['category_list' => []]]),
+        ]);
+        foreach ([71 => 90000, 72 => null] as $mid => $hpp) {
+            MarketplaceListing::create(['user_id' => $this->user->id, 'marketplace_shop_id' => $this->shop->id, 'item_id' => 555, 'model_id' => $mid, 'name' => 'Helm', 'price' => 165000, 'stock' => 1, 'cost_price' => $hpp]);
+        }
+        $models = collect($this->getJson("/api/marketplace/publish/{$this->shop->id}/items/555/source")->assertOk()->json('models'))->keyBy('model_id');
+        $this->assertSame(90000, $models[71]['cost_price']);
+        $this->assertNull($models[72]['cost_price']);
+    }
 }

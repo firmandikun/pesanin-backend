@@ -586,7 +586,10 @@ class ShopeePublishController extends Controller
             // Option photos (first tier): "Ubah produk" keeps them; ids only work in this shop, so copies re-upload.
             'option_image_urls' => collect($t['option_list'] ?? [])->map(fn ($o) => $o['image']['image_url'] ?? null)->all(),
         ])->all();
-        $models = $tiers ? collect($m['model'] ?? [])->map(fn ($x) => ['index' => $x['tier_index'] ?? [], 'price' => $price($x), 'stock' => $stock($x), 'sku' => $x['model_sku'] ?? '', 'model_id' => (int) ($x['model_id'] ?? 0)])->values()->all() : [];
+        // HPP lives only in Pesanin (listing rows), never on Shopee: bring it back into the form.
+        $hpp = MarketplaceListing::where('marketplace_shop_id', $shop->id)->where('item_id', $item)->pluck('cost_price', 'model_id');
+        $models = $tiers ? collect($m['model'] ?? [])->map(fn ($x) => ['index' => $x['tier_index'] ?? [], 'price' => $price($x), 'stock' => $stock($x), 'sku' => $x['model_sku'] ?? '', 'model_id' => (int) ($x['model_id'] ?? 0),
+            'cost_price' => ($c = $hpp[(int) ($x['model_id'] ?? 0)] ?? null) ? (int) $c : null])->values()->all() : [];
         $gtin = $b['gtin_code'] ?? collect($m['model'] ?? [])->pluck('gtin_code')->filter()->first();
 
         return [
@@ -609,6 +612,7 @@ class ShopeePublishController extends Controller
                 'unit' => collect($a['attribute_value_list'] ?? [])->firstWhere('value_id', 0)['value_unit'] ?? '',
             ])->values()->all(),
             'price' => $price($b), 'stock' => $stock($b), 'sku' => $b['item_sku'] ?? '',
+            'cost_price' => ($c = $hpp[0] ?? null) ? (int) $c : null,
             'tiers' => $tiers, 'models' => $models,
             'wholesale' => collect($b['wholesales'] ?? [])->map(fn ($w) => ['min' => (int) $w['min_count'], 'max' => (int) $w['max_count'], 'price' => (int) round($w['unit_original_price'] ?? $w['unit_price'] ?? 0)])->values()->all(),
             'weight' => (int) round(((float) ($b['weight'] ?? 0)) * 1000), // kg → gram
